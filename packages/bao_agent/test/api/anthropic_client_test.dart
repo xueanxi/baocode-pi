@@ -67,12 +67,20 @@ void main() {
 
   test('what a request is for goes with it, the kind only where the '
       'environment asks for it', () async {
-    expect(requestHints(const {}, requestClass: 'main'), isEmpty);
-    expect(requestHints(const {}, requestClass: 'subagent', agentId: 'a1'), {
+    // Not Claude's own upstream: none of its names for a client.
+    const other = {claudeIdentityVariable: ''};
+    expect(requestHints(other, requestClass: 'main'), isEmpty);
+    expect(
+      requestHints(other, requestClass: 'subagent', agentId: 'a1'),
+      isEmpty,
+    );
+    const claude = {claudeIdentityVariable: '1'};
+    expect(requestHints(claude, requestClass: 'main'), isEmpty);
+    expect(requestHints(claude, requestClass: 'subagent', agentId: 'a1'), {
       'x-claude-code-agent-id': 'a1',
     });
     final hints = requestHints(
-      const {'CLAUDE_CODE_GATEWAY_HINT_HEADERS': '1'},
+      {...claude, 'CLAUDE_CODE_GATEWAY_HINT_HEADERS': '1'},
       requestClass: 'subagent',
       agentId: 'a1',
       agentType: 'Explore',

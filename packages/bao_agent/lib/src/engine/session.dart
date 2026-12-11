@@ -560,7 +560,16 @@ class AgentSession {
   }
 
   /// The model's id, its `[1m]` taken off.
-  String get resolvedModel => catalog.resolve(model);
+  String get resolvedModel {
+    final resolved = catalog.resolve(model);
+    if (resolved.isEmpty) {
+      throw StateError(
+        'No model is configured for the built-in core. Set BAOCODE_MODEL or '
+        'ANTHROPIC_MODEL, or pick a model in Settings → Models.',
+      );
+    }
+    return resolved;
+  }
 
   /// Whether the model was asked for with its million-token window.
   bool get longContext =>
@@ -868,7 +877,13 @@ class AgentSession {
     CancelToken? cancel,
     int maxTokens = 2048,
   }) async {
-    final first = model == null ? catalog.smallFast : catalog.resolve(model);
+    final String first;
+    if (model != null) {
+      first = catalog.resolve(model);
+    } else {
+      final small = catalog.smallFast;
+      first = small.isEmpty ? resolvedModel : small;
+    }
     try {
       return await _query(first, system, prompt, cancel, maxTokens);
     } on ApiError catch (error) {

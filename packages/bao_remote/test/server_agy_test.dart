@@ -79,8 +79,8 @@ class _TestHarness {
 
 void main() {
   group('Protocol & RpcError', () {
-    test('RemoteProtocol.version is 13 and AgyUnavailable round-trips', () {
-      expect(RemoteProtocol.version, 13);
+    test('RemoteProtocol.version is 14 and AgyUnavailable round-trips', () {
+      expect(RemoteProtocol.version, 14);
       const original = AgyUnavailable(
         'Sign in required',
         notInstalled: true,

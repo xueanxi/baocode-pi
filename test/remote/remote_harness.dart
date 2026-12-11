@@ -15,7 +15,10 @@ class RemoteHarness {
   /// A server with its state in a new temporary folder, and a client
   /// talking to it (initialized); [cliExecutable], what its terminals'
   /// `code` command runs.
-  static Future<RemoteHarness> start({String? cliExecutable}) async {
+  static Future<RemoteHarness> start({
+    String? cliExecutable,
+    String? piSessionRoot,
+  }) async {
     final dataDir = Directory.systemTemp.createTempSync('baocode-remote-');
     final toServer = StreamController<String>();
     final toClient = StreamController<String>();
@@ -25,6 +28,7 @@ class RemoteHarness {
       dataDir: dataDir.path,
       version: 'test',
       cliExecutable: cliExecutable,
+      piSessionRoot: piSessionRoot,
     );
     final client = RemoteClient(
       RpcPeer(toClient.stream, (line) {

@@ -17,6 +17,7 @@ import '../../icons/project_icon.dart';
 import '../../icons/project_icon_picker.dart';
 import '../../kernel/antigravity/agy_runtime.dart';
 import '../../kernel/claude_code/claude_haiku.dart';
+import '../../kernel/pi/pi_auxiliary.dart';
 import '../../l10n/l10n.dart';
 import '../../models/claude_resets.dart';
 import '../../models/claude_resets_io.dart';
@@ -61,6 +62,30 @@ const modelTestPrompt =
     'Output the numbers 1 through 120 separated by a single space. '
     'No commas, no newlines, no explanation.';
 
+/// Tests a BaoCode-configured upstream model through Claude Code's provider
+/// environment (or ACP for Antigravity), independently of the chat kernel.
+/// Pi owns a separate model catalog; its native models are tested by passing
+/// `kernelId: 'pi'` explicitly.
+Future<ClaudeTimedAnswer> testModelThroughKernel(
+  ModelProvider provider,
+  ProviderModel model, {
+  Future<void>? cancel,
+  String? kernelId,
+  PiAuxiliaryTransportFactory? piTransport,
+}) {
+  final kernel = kernelId ?? 'claude-code';
+  if (kernel == 'pi') {
+    return timePiAnswer(
+      'Do exactly as asked.',
+      modelTestPrompt,
+      model: '${provider.id}/${model.id}',
+      cancel: cancel,
+      transportFactory: piTransport,
+    );
+  }
+  return testModelThroughClaudeCode(provider, model, cancel: cancel);
+}
+
 /// Tests [model] as a session reaches it: through Claude Code (the
 /// provider's environment, the proxy, the upstream), or over ACP for
 /// [ProviderProtocol.agy] models.
@@ -83,7 +108,7 @@ class ModelsSettingsPage extends StatefulWidget {
     super.key,
     required this.providers,
     this.listModels = listUpstreamModels,
-    this.testModel = testModelThroughClaudeCode,
+    this.testModel,
     this.codex,
     this.workspace,
     this.featured,
@@ -93,7 +118,7 @@ class ModelsSettingsPage extends StatefulWidget {
 
   final ModelProviders providers;
   final ModelLister listModels;
-  final ModelTester testModel;
+  final ModelTester? testModel;
 
   /// The limit resets of Claude Code's sign-in here; the app's when null.
   final ClaudeResetsService? claudeResets;
@@ -256,7 +281,10 @@ class _ModelsSettingsPageState extends State<ModelsSettingsPage> {
           providers: _providers,
           provider: open,
           listModels: widget.listModels,
-          testModel: widget.testModel,
+          testModel:
+              widget.testModel ??
+              (provider, model, {cancel}) =>
+                  testModelThroughKernel(provider, model, cancel: cancel),
           codex: widget.codex ?? codexService,
           workspace: widget.workspace,
           magpie: _magpie,
@@ -910,7 +938,7 @@ class ProviderSettingsPage extends StatefulWidget {
     required this.listModels,
     required this.onBack,
     this.onOpen,
-    this.testModel = testModelThroughClaudeCode,
+    this.testModel = testModelThroughKernel,
     this.codex,
     this.workspace,
     this.magpie,

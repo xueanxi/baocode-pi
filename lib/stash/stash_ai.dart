@@ -1,11 +1,12 @@
 // What AI does for stashes (see docs/stash.md): only ever when asked, or
 // as a suggestion the user takes or leaves. Each is one question to the
-// auxiliary model (Claude Haiku), through Claude Code.
+// auxiliary model, through the selected kernel.
 
 import 'dart:async';
 import 'dart:convert';
 
 import '../chat/chat_models.dart' show ImageAttachment;
+import '../kernel/auxiliary_runtime.dart';
 import '../kernel/claude_code/claude_haiku.dart';
 import '../models/model_providers.dart';
 import '../workspace/agent_title.dart' show cleanAgentTitle;
@@ -66,7 +67,7 @@ Future<String?> _ask(
   final models = ModelProviders.current;
   final model = action ? models.actions : models.auxiliary(null);
   try {
-    final reply = await askClaudeHaiku(
+    final reply = await askAuxiliary(
       system,
       prompt,
       model: model.model,
@@ -204,7 +205,7 @@ const _clarifySystem =
 /// [_clarifySystem]): their paths, or addresses, in square brackets.
 final _markers = RegExp(r'\[(?:/|[A-Za-z]:[\\/]|https?://)[^\[\]\n]*\]');
 
-/// Asks [_clarifySystem]'s questions; [askClaudeHaiku] through the model
+/// Asks [_clarifySystem]'s questions; [askAuxiliary] through the model
 /// picked for AI actions when null. For tests.
 Future<String> Function(
   String system,

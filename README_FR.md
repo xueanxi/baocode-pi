@@ -1,5 +1,7 @@
 # BaoCode
 
+> **À propos de ce dépôt.** Ce dépôt GitHub n’est pas un fork GitHub du dépôt amont ; il publie indépendamment un fork de [baocode-dev/baocode](https://github.com/baocode-dev/baocode) avec prise en charge de l’agent de codage Pi. Il est maintenu indépendamment, sans affiliation ni approbation du projet amont. Voir [la prise en charge de Pi](docs/pi.md).
+
 [English](README.md) · [简体中文](README_CN.md) · [日本語](README_JA.md) · **Français** · [Español](README_ES.md)
 
 **Le plan de contrôle open source pour [Claude Code](https://github.com/anthropics/claude-code). Bien plus qu'une interface.**

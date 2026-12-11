@@ -15,7 +15,7 @@ import 'search/text_query.dart';
 abstract final class RemoteProtocol {
   /// Raise it whenever a method or a shape changes: an app and a server of
   /// another version do not talk, and the app puts its own server in place.
-  static const version = 13;
+  static const version = 14;
 
   static const initialize = 'initialize';
   static const shutdown = 'shutdown';
@@ -90,6 +90,12 @@ abstract final class RemoteProtocol {
   static const claudeInstall = 'claude/install';
   static const claudeUpload = 'claude/upload';
   static const claudeStageSkills = 'claude/stageSkills';
+
+  // Pi.
+  static const piStart = 'pi/start';
+  static const piProjects = 'pi/projects';
+  static const piRead = 'pi/read';
+  static const piDelete = 'pi/delete';
 
   // Antigravity ACP.
   static const agyVersion = 'agy/version';

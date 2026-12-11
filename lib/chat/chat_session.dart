@@ -146,7 +146,10 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
     ContextUsage? usage,
     this.quietAfterText = const Duration(seconds: 5),
     ChangeReviewOpener? openReview,
-  }) : kernels = kernels ?? KernelRegistry.all,
+  }) : kernels = _availableKernels(
+         kernelContext,
+         kernels ?? KernelRegistry.all,
+       ),
        _openReview =
            openReview ?? (reviewSupported ? ChangeReview.open : null) {
     _transcript = Transcript(
@@ -161,8 +164,22 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
     }
     draft.addListener(_draftChanged);
     AutoKeepChangesSetting.changes?.addListener(_autoKeepChanged);
-    _connect(kernel ?? this.kernels.first);
+    _connect(
+      kernel != null && this.kernels.any((item) => item.id == kernel.id)
+          ? kernel
+          : this.kernels.first,
+    );
   }
+
+  static List<KernelDescriptor> _availableKernels(
+    KernelContext context,
+    List<KernelDescriptor> source,
+  ) => RemoteLocation.isRemote(context.cwd ?? '')
+      ? [
+          for (final kernel in source)
+            if (!kernel.localOnly) kernel,
+        ]
+      : source;
 
   /// Whether its messages sent while the agent works show where they
   /// were sent ([KernelWorkspace.queuedInPlace]).

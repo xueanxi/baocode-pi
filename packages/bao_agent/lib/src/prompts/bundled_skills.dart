@@ -144,9 +144,10 @@ final List<PromptCommand> bundledSkills = [
   ),
   _skill(
     'claude-api',
-    'Reference for building on the Claude API and the Anthropic SDKs: model '
-        'IDs, prices, parameters, streaming, tool use, MCP, agents, prompt '
-        'caching, counting tokens, moving to a newer model.\n'
+    'Reference for building on the Claude API and the Anthropic SDKs: which '
+        'models there are and what they cost, parameters, streaming, tool use, '
+        'MCP, agents, prompt caching, counting tokens, moving to a newer '
+        'model.\n'
         'TRIGGER: load it before opening the file to change, even for what '
         'looks like one line, when the prompt names Claude or Anthropic in '
         'any form (Claude, Anthropic, Fable, Opus, Sonnet, Haiku, '
@@ -416,12 +417,10 @@ Each round, say in a line what you did or saw; a round with nothing new needs no
 const _claudeApi = r'''# Building on the Claude API
 
 ## Models
-The newest models, with their API IDs and prices per million tokens (input / output):
-- Fable 5.2, `claude-fable-5-2`: the most capable, for the hardest and longest work. $8 / $40.
-- Opus 5.5, `claude-opus-5-5`: the best fit for most complex work. $4 / $20.
-- Sonnet 5.5, `claude-sonnet-5-5`: fast and capable for everyday work. $2 / $10.
-- Haiku 5.5, `claude-haiku-5-5`: the fastest and cheapest. $0.10 / $0.50 ($0.50 / $2.50 for prompts over 100k tokens).
-Use the newest model that fits unless the user chose another. Prices and limits change: when they matter, check them on the docs (docs.claude.com) with WebFetch rather than trusting this list.
+Model IDs and prices change with every release, so ask the API rather than trusting anything written down here:
+- `GET https://api.anthropic.com/v1/models` (or `client.models.list()` in either SDK) lists the models a key can use, newest first, each with its `id` and `display_name`.
+- Prices, context windows and limits are on the docs (docs.claude.com): fetch those pages with WebFetch when they matter.
+Use the model that fits the work the user asked for, and the one they name when they have one in mind.
 
 ## Calling it
 - Python: `pip install anthropic`; `client = anthropic.Anthropic()` (reads `ANTHROPIC_API_KEY`); `client.messages.create(model=…, max_tokens=…, messages=[{"role": "user", "content": "…"}])`.

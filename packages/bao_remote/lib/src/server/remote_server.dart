@@ -23,6 +23,7 @@ import '../rpc/rpc_peer.dart';
 import '../search/local_search.dart';
 import 'server_agy.dart';
 import 'server_lsp.dart';
+import 'server_pi.dart';
 import 'server_claude.dart';
 import 'server_cli.dart';
 import 'server_pty.dart';
@@ -51,6 +52,7 @@ class RemoteServer {
     String? agyRoot,
     this.version = '',
     String? cliExecutable,
+    this.piSessionRoot,
     void Function(String message)? log,
   }) : agyRoot = agyRoot ?? p.join(dataDir, 'antigravity'),
        _log = log ?? ((_) {}) {
@@ -99,6 +101,10 @@ class RemoteServer {
 
   /// The build of the server, said in [RemoteHello.version].
   final String version;
+
+  /// Pi's native session directory; null uses the host's Pi configuration.
+  /// Set by in-process tests.
+  final String? piSessionRoot;
   final void Function(String message) _log;
   late final ServerStreams _streams;
   late final ServerCli _cli;
@@ -107,6 +113,9 @@ class RemoteServer {
   late final ServerLsp _lsp;
   late final ServerClaude _claude;
   late final ServerAgy _agy;
+  late final ServerPi _pi = ServerPi(
+    root: piSessionRoot == null ? null : Directory(piSessionRoot!),
+  );
   late final ServerSkills _skills = ServerSkills();
   final Map<String, LocalFiles> _files = {};
   final Map<int, _ServerProcess> _processes = {};
@@ -530,6 +539,47 @@ class RemoteServer {
     };
     handlers[RemoteProtocol.claudeStageSkills] = (params, _) =>
         _skills.stage(paramsOf(params));
+    handlers[RemoteProtocol.piStart] = (params, _) async {
+      final args = paramsOf(params);
+      final environment = await _environment(args);
+      final executable = await ServerPi.locate(
+        environment ?? Platform.environment,
+      );
+      final staged = await ServerPi.stageExtension(args['extension'] as String);
+      try {
+        final process = await Process.start(
+          executable,
+          [
+            ...?(args['arguments'] as List?)?.cast<String>(),
+            '--extension',
+            staged.path,
+          ],
+          workingDirectory: args['cwd'] as String?,
+          environment: {
+            ...?environment,
+            'BAOCODE_PI_PERMISSION':
+                args['permissionMode'] as String? ?? 'supervised',
+          },
+          includeParentEnvironment: args['login'] != true,
+          runInShell:
+              Platform.isWindows &&
+              const {
+                '.cmd',
+                '.bat',
+              }.contains(p.extension(executable).toLowerCase()),
+        );
+        unawaited(process.exitCode.then((_) => staged.cleanup()));
+        return _track(process);
+      } on Object {
+        await staged.cleanup();
+        rethrow;
+      }
+    };
+    handlers[RemoteProtocol.piProjects] = (_, _) => _pi.projects();
+    handlers[RemoteProtocol.piRead] = (params, _) =>
+        _pi.read(paramsOf(params)['path'] as String);
+    handlers[RemoteProtocol.piDelete] = (params, _) =>
+        _pi.delete(paramsOf(params)['id'] as String);
   }
 
   ClaudeSessions get _sessions =>

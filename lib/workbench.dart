@@ -67,6 +67,7 @@ import 'ide/file_service.dart'
         readBytesThrough,
         readFileBytes;
 import 'kernel/antigravity/agy_runtime.dart' show agyLocalBrainDir;
+import 'kernel/current_kernel.dart';
 import 'ide/ide_agent_edits.dart';
 import 'ide/ide_chat_history.dart';
 import 'ide/ide_chat_title.dart';
@@ -1643,12 +1644,13 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
         ),
       if (widget.customizations != null)
         for (final kind in CustomizationKind.values)
-          PaletteAction(
-            id: 'customize.${kind.name}',
-            label: '${l10n.customizeTitle}: ${kind.label(l10n)}',
-            icon: kind.icon,
-            run: () => _showCustomize(kind),
-          ),
+          if (kernelHasKind(CurrentKernel.id, kind))
+            PaletteAction(
+              id: 'customize.${kind.name}',
+              label: '${l10n.customizeTitle}: ${kind.label(l10n)}',
+              icon: kind.icon,
+              run: () => _showCustomize(kind),
+            ),
     ];
   }
 
@@ -4611,6 +4613,7 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
         ? widget.customizations
         : _hostCustomizations[host] ??= CustomizationStore(
             disk: RemoteCustomizationDisk(SshHosts.instance[host]),
+            kernelId: () => CurrentKernel.id,
           );
     if (store == null) return Future.value();
     return store.commandFile(name, project: RemoteLocation.pathOf(location));
@@ -4909,6 +4912,7 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
           ? store
           : _hostCustomizations[host] ??= CustomizationStore(
               disk: RemoteCustomizationDisk(SshHosts.instance[host]),
+              kernelId: () => CurrentKernel.id,
             ),
       host: host == null ? null : _workspace.hostLabel(host),
       projects: projects,
@@ -4926,6 +4930,7 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
           : 12.0,
       onOpenFile: (path) => _openIdeFiles([path], local: host == null),
       island: AppColors.conversationSurface,
+      kernelId: CurrentKernel.id,
     );
   }
 

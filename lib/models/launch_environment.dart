@@ -1,3 +1,5 @@
+import 'package:bao_agent/bao_agent.dart' show claudeIdentityVariable;
+
 import '../usage/usage_capture.dart' show UsageHeaders;
 import 'model_provider.dart';
 import 'upstream.dart';
@@ -80,6 +82,12 @@ Map<String, String> launchEnvironment({
   return {
     // Whatever the user's own setup says: this session is this upstream's.
     for (final name in ClaudeModelVariables.cleared) name: '',
+    // Whose requests these are: Claude's own upstream takes Claude Code's
+    // names for a client (`x-claude-code-*`), any other upstream BaoCode's
+    // ([speaksAsClaude], package:bao_agent's requestHints). Set empty for
+    // those, not left out: a value of the user's own environment never
+    // stands.
+    claudeIdentityVariable: speaksAsClaude(provider) ? '1' : '',
     ClaudeModelVariables.baseUrl: baseUrl,
     ClaudeModelVariables.authToken: token,
     ClaudeModelVariables.apiKey: apiKey,

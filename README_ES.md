@@ -1,5 +1,7 @@
 # BaoCode
 
+> **Acerca de este repositorio.** Este repositorio de GitHub no es un fork de GitHub del repositorio original; publica de forma independiente un fork de [baocode-dev/baocode](https://github.com/baocode-dev/baocode) con compatibilidad con el agente de programación Pi. Se mantiene de forma independiente y no está afiliado ni respaldado por el proyecto original. Consulta [la compatibilidad con Pi](docs/pi.md).
+
 [English](README.md) · [简体中文](README_CN.md) · [日本語](README_JA.md) · [Français](README_FR.md) · **Español**
 
 **El plano de control de código abierto para [Claude Code](https://github.com/anthropics/claude-code). Mucho más que una interfaz.**

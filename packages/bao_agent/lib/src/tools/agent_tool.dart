@@ -63,11 +63,9 @@ When the task fits a kind of agent; when there is work to run side by side; or w
       },
       'model': {
         'type': 'string',
-        'enum': ['sonnet', 'opus', 'haiku', 'fable'],
         'description':
-            'The model it runs on, over its definition\'s and the default '
-            'for agents; when left out, its definition\'s, else the one you '
-            'run on',
+            'The model id it runs on, or inherit for its definition\'s or the '
+            'session\'s model; overrides the default for agents when given',
       },
       'effort': {
         'type': 'string',

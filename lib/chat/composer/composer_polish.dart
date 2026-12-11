@@ -11,6 +11,7 @@ import 'package:flutter/foundation.dart';
 
 import 'composer_embeds.dart';
 
+import '../../kernel/auxiliary_runtime.dart';
 import '../../kernel/claude_code/claude_haiku.dart';
 import '../../models/model_providers.dart';
 
@@ -159,7 +160,7 @@ const _system =
     'Markdown mark. Reply with the prompt only, in the language of '
     '<message>, nothing before or after it.';
 
-/// Asks the model; [askClaudeHaiku] when null. For tests.
+/// Asks the model; [askAuxiliary] when null. For tests.
 @visibleForTesting
 Future<String> Function(
   String system,
@@ -200,7 +201,7 @@ Future<String> polishComposerText(
   };
   final String answer;
   try {
-    answer = await (composerPolishAsker ?? askClaudeHaiku)(
+    answer = await (composerPolishAsker ?? askAuxiliary)(
       _system,
       [
         if (said != null) '<agent_reply>\n$said\n</agent_reply>\n',

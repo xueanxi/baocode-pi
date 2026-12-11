@@ -1,5 +1,7 @@
 # BaoCode
 
+> **关于本仓库。** 本 GitHub 仓库不是上游仓库的 GitHub Fork，而是独立发布的 BaoCode fork，增加了 Pi 编程智能体兼容支持。上游项目是 [baocode-dev/baocode](https://github.com/baocode-dev/baocode)。本仓库独立维护，与上游项目无隶属关系，也未获上游项目背书。Pi 支持说明见 [docs/pi.md](docs/pi.md)。
+
 
 [English](README.md) · **简体中文** · [日本語](README_JA.md) · [Français](README_FR.md) · [Español](README_ES.md)
 

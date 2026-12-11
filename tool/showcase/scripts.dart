@@ -145,7 +145,7 @@ Future<void> rateLimitScript(ShowRun run, String root) async {
       '读 src/middleware/rate-limiter、timeout 和 cors，总结选项、错误和响应头各是怎么做的。',
     ),
     type: 'Explore',
-    model: 'claude-haiku-5-5',
+    model: 'qwen3.5-coder-flash',
     background: true,
   );
   final research = run.agent(

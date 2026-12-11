@@ -429,7 +429,8 @@ class ChannelAccount extends ChangeNotifier {
   });
 
   /// New conversations' model of [upstream]'s: the one before if it still
-  /// has it, else a Sonnet, else a Claude, else its first.
+  /// has it, else a non-Claude model, else a Sonnet, else a Claude, else its
+  /// first.
   static String? _defaultOf(ModelProvider upstream, String? before) {
     final models = upstream.enabledModels;
     if (models.isEmpty) return null;
@@ -440,8 +441,12 @@ class ChannelAccount extends ChangeNotifier {
       return kept.model;
     }
     bool named(ProviderModel model, String word) =>
-        model.id.toLowerCase().contains(word);
-    return (models.where((m) => named(m, 'sonnet')).firstOrNull ??
+        '${model.id} ${model.label ?? ''}'.toLowerCase().contains(word);
+    final neutral = models
+        .where((model) => !named(model, 'claude') && !named(model, 'sonnet'))
+        .firstOrNull;
+    return (neutral ??
+            models.where((m) => named(m, 'sonnet')).firstOrNull ??
             models.where((m) => named(m, 'claude')).firstOrNull ??
             models.first)
         .id;

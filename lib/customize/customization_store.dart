@@ -12,8 +12,20 @@ import 'customizations.dart';
 /// unless moved), a project's under `<project>/.claude` and the project's
 /// root (CLAUDE.md, `.mcp.json`).
 class CustomizationStore {
-  CustomizationStore({this.configDir, this.homeDir, CustomizationDisk? disk})
-    : _disk = disk ?? CustomizationDisk.local;
+  CustomizationStore({
+    this.configDir,
+    this.homeDir,
+    this.kernelId,
+    CustomizationDisk? disk,
+  }) : _disk = disk ?? CustomizationDisk.local;
+
+  /// The kernel whose customizations are shown; Claude Code when null.
+  final String Function()? kernelId;
+
+  bool get _pi => kernelId?.call() == 'pi';
+
+  String get _dot => _pi ? '.pi' : '.claude';
+  String get _commands => _pi ? 'prompts' : 'commands';
 
   /// Claude Code's config folder; by default as the disk's finds it.
   final String? configDir;
@@ -39,7 +51,18 @@ class CustomizationStore {
   /// How paths are spelled where the files are.
   p.Context get paths => _disk == null ? p.context : _paths;
 
-  Future<String> config() async => configDir ?? await _files.configDir();
+  Future<String> config() async {
+    if (configDir case final dir?) return dir;
+    if (_pi) {
+      if (_disk case final PiCustomizationDisk disk) {
+        return disk.piConfigDir();
+      }
+      final home = homeDir ?? await _files.homeDir();
+      if (home != null) return _paths.join(home, '.pi', 'agent');
+      throw StateError('Could not locate the Pi configuration directory');
+    }
+    return _files.configDir();
+  }
 
   Future<String?> home() async => homeDir ?? await _files.homeDir();
 
@@ -62,50 +85,53 @@ class CustomizationStore {
   }) async {
     if (!supported) return const [];
     final config = await this.config();
-    final dotClaude = project == null ? null : _paths.join(project, '.claude');
+    final dot = project == null ? null : _paths.join(project, _dot);
     final items = switch (kind) {
       CustomizationKind.skills => [
         ...await _skills(
           CustomizationScope.user,
           _paths.join(config, 'skills'),
         ),
-        if (dotClaude != null)
+        if (dot != null)
           ...await _skills(
             CustomizationScope.project,
-            _paths.join(dotClaude, 'skills'),
+            _paths.join(dot, 'skills'),
           ),
       ],
       CustomizationKind.subagents => [
-        ...await _markdown(
-          kind,
-          CustomizationScope.user,
-          _paths.join(config, 'agents'),
-        ),
-        if (dotClaude != null)
+        if (!_pi) ...[
           ...await _markdown(
             kind,
-            CustomizationScope.project,
-            _paths.join(dotClaude, 'agents'),
+            CustomizationScope.user,
+            _paths.join(config, 'agents'),
           ),
+          if (dot != null)
+            ...await _markdown(
+              kind,
+              CustomizationScope.project,
+              _paths.join(dot, 'agents'),
+            ),
+        ],
       ],
       CustomizationKind.commands => [
         ...await _markdown(
           kind,
           CustomizationScope.user,
-          _paths.join(config, 'commands'),
+          _paths.join(config, _commands),
         ),
-        if (dotClaude != null)
+        if (dot != null)
           ...await _markdown(
             kind,
             CustomizationScope.project,
-            _paths.join(dotClaude, 'commands'),
+            _paths.join(dot, _commands),
           ),
       ],
       CustomizationKind.rules => await _rules(config, project),
       CustomizationKind.memory => await _memories(config, project),
       CustomizationKind.mcps => await _servers(project),
-      CustomizationKind.hooks => await _hooks(config, project),
-      CustomizationKind.plugins => await _plugins(config, project),
+      CustomizationKind.hooks => _pi ? const [] : await _hooks(config, project),
+      CustomizationKind.plugins =>
+        _pi ? const [] : await _plugins(config, project),
     };
     // A copy: what a kind has none of may be a const list.
     return [...items]..sort((a, b) {
@@ -122,7 +148,7 @@ class CustomizationStore {
   Future<String?> commandFile(String name, {String? project}) async {
     if (!supported) return null;
     final colon = name.indexOf(':');
-    if (colon > 0) {
+    if (colon > 0 && !_pi) {
       return _pluginCommandFile(
         name.substring(0, colon),
         name.substring(colon + 1),
@@ -196,11 +222,11 @@ class CustomizationStore {
     }
     final base = scope == CustomizationScope.user
         ? await config()
-        : _paths.join(project!, '.claude');
+        : _paths.join(project!, _dot);
     final path = switch (kind) {
       CustomizationKind.skills => _paths.join(base, 'skills', name, 'SKILL.md'),
       CustomizationKind.subagents => _paths.join(base, 'agents', '$name.md'),
-      CustomizationKind.commands => _paths.join(base, 'commands', '$name.md'),
+      CustomizationKind.commands => _paths.join(base, _commands, '$name.md'),
       _ => _paths.join(base, 'rules', '$name.md'),
     };
     final taken = kind == CustomizationKind.skills
@@ -219,8 +245,17 @@ class CustomizationStore {
     CustomizationScope scope, {
     String? project,
   }) async {
-    if (!kind.configuredIn(scope) || !supported) return null;
+    final piUserMcp =
+        _pi &&
+        kind == CustomizationKind.mcps &&
+        scope == CustomizationScope.user;
+    if ((!kind.configuredIn(scope) && !piUserMcp) || !supported) return null;
     if (kind == CustomizationKind.mcps) {
+      if (_pi) {
+        return project == null
+            ? _paths.join(await config(), 'mcp.json')
+            : _paths.join(project, _dot, 'mcp.json');
+      }
       return project == null ? null : _paths.join(project, '.mcp.json');
     }
     for (final (own, path) in _settingsFiles(await config(), project)) {
@@ -363,6 +398,43 @@ class CustomizationStore {
   /// The memory files Claude Code reads: CLAUDE.md, the user's and the
   /// project's, CLAUDE.local.md, and each file of a `rules/` folder.
   Future<List<Customization>> _rules(String config, String? project) async {
+    if (_pi) {
+      Future<Customization?> instruction(
+        CustomizationScope scope,
+        String path,
+        String base,
+      ) async {
+        final text = await _files.read(path);
+        if (text == null) return null;
+        return Customization(
+          kind: CustomizationKind.rules,
+          scope: scope,
+          name: _paths.relative(path, from: base),
+          description: describeMarkdown(text),
+          path: path,
+        );
+      }
+
+      return [
+        ?await instruction(
+          CustomizationScope.user,
+          _paths.join(config, 'AGENTS.md'),
+          config,
+        ),
+        if (project != null) ...[
+          ?await instruction(
+            CustomizationScope.project,
+            _paths.join(project, 'AGENTS.md'),
+            project,
+          ),
+          ?await instruction(
+            CustomizationScope.project,
+            _paths.join(project, 'CLAUDE.md'),
+            project,
+          ),
+        ],
+      ];
+    }
     Future<Customization?> memory(
       CustomizationScope scope,
       String path,
@@ -448,7 +520,7 @@ class CustomizationStore {
   /// markdown files of `<config>/projects/<project, dashed>/memory/`, the
   /// index `MEMORY.md` among them.
   Future<List<Customization>> _memories(String config, String? project) async {
-    if (project == null) return const [];
+    if (_pi || project == null) return const [];
     final folder = _paths.join(
       config,
       'projects',
@@ -476,6 +548,35 @@ class CustomizationStore {
   /// connectors the CLI has reached through the user's account (which it
   /// keeps the names of alone).
   Future<List<Customization>> _servers(String? project) async {
+    if (_pi) {
+      final user = _paths.join(await config(), 'mcp.json');
+      final shared = project == null
+          ? null
+          : _paths.join(project, _dot, 'mcp.json');
+      Future<List<Customization>> servers(
+        CustomizationScope scope,
+        String path,
+      ) async => [
+        if ((await _json(path))?['mcpServers']
+            case final Map<String, Object?> entries)
+          for (final MapEntry(key: name, value: server) in entries.entries)
+            Customization(
+              kind: CustomizationKind.mcps,
+              scope: scope,
+              name: name,
+              description: _describeServer(server),
+              path: path,
+              editable: true,
+              detail: _pretty.convert({name: server}),
+              server: server is Map<String, Object?> ? server : null,
+            ),
+      ];
+      return [
+        ...await servers(CustomizationScope.user, user),
+        if (shared != null)
+          ...await servers(CustomizationScope.project, shared),
+      ];
+    }
     final claudeJson = await _claudeJson();
     final state = await _json(claudeJson);
     final projects = state?['projects'];
@@ -581,13 +682,10 @@ class CustomizationStore {
   ) => [
     (CustomizationScope.user, _paths.join(config, 'settings.json')),
     if (project != null) ...[
-      (
-        CustomizationScope.project,
-        _paths.join(project, '.claude', 'settings.json'),
-      ),
+      (CustomizationScope.project, _paths.join(project, _dot, 'settings.json')),
       (
         CustomizationScope.local,
-        _paths.join(project, '.claude', 'settings.local.json'),
+        _paths.join(project, _dot, 'settings.local.json'),
       ),
     ],
   ];

@@ -6,7 +6,7 @@
 
 import '../chat/chat_models.dart';
 import '../chat/chat_session.dart';
-import '../kernel/claude_code/claude_haiku.dart';
+import '../kernel/auxiliary_runtime.dart';
 import '../l10n/l10n.dart';
 import '../models/model_providers.dart';
 
@@ -55,8 +55,7 @@ const _system =
     'named after what it shows (its repository, issue or pull request '
     'number, page).';
 
-/// Claude Haiku's title for [message], through Claude Code; null when it
-/// gives none (e.g. Claude Code is not there).
+/// The selected kernel's title for [message]; null when it gives none.
 Future<String?> claudeAgentTitle(
   String message, {
   String? model,
@@ -71,7 +70,7 @@ Future<String?> claudeAgentTitle(
   final auxiliary = ModelProviders.current.auxiliary(model);
   try {
     return cleanAgentTitle(
-      await askClaudeHaiku(
+      await askAuxiliary(
         _system,
         '<message>\n$text\n</message>',
         model: auxiliary.model,

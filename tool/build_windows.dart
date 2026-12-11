@@ -16,6 +16,10 @@
 //                                                  without VERSION; tool/
 //                                                  fetch_remote_server.dart)
 //                                                  instead of building one
+//   dart run tool/build_windows.dart --embed-remote
+//                                                  carry the locally built
+//                                                  server binaries in the
+//                                                  installer for offline trials
 //   dart run tool/build_windows.dart --patched-engine
 //                                                  put in tool/engine's
 //                                                  flutter_windows.dll (x64)
@@ -136,6 +140,7 @@ Future<void> main(List<String> arguments) async {
     _fail('--skip-build and --build-only leave nothing to do.');
   }
   final remoteBuilt = arguments.contains('--remote-built');
+  final embedRemote = arguments.contains('--embed-remote');
   final releaseAt = arguments.indexOf('--remote-release');
   final remoteRelease = releaseAt < 0
       ? null
@@ -237,6 +242,15 @@ Future<void> main(List<String> arguments) async {
   bundleRemote.createSync(recursive: true);
   for (final name in ['VERSION', 'servers.json']) {
     File('${remote.path}\\$name').copySync('${bundleRemote.path}\\$name');
+  }
+  if (embedRemote) {
+    _step('Embedding the remote server builds for offline trials');
+    for (final file in remote.listSync()) {
+      if (file is File &&
+          file.uri.pathSegments.last.startsWith('baocode-server-')) {
+        file.copySync('${bundleRemote.path}\\${file.uri.pathSegments.last}');
+      }
+    }
   }
   _checkBundle(bundle, [r'remote\VERSION', r'remote\servers.json']);
   final remoteVersion = File('${remote.path}\\VERSION')

@@ -409,16 +409,37 @@ bool sendsApiKeyHeader(ModelProvider provider) =>
 /// included) agentrouter.org answers 401 "unauthorized client detected".
 /// The gate wants a `claude-cli/` version followed by `external`; which
 /// version it is, it leaves to us.
+///
+/// Only Claude's own upstreams are asked with it ([speaksAsClaude]): an
+/// upstream that is not Claude's — Pi's, an OpenAI-compatible gateway's — is
+/// asked as BaoCode's own ([baoCodeUserAgent]), not as a client it is not.
 const claudeCodeUserAgent = 'claude-cli/2.0.1 (external, cli)';
 
-/// BaoCode's own user agent, for magpie: there Claude Code's is answered
-/// as Claude Code's model discovery, by ids made to pass its filter
-/// (`anthropic/magpie-<number>`, [Magpie.alias]); its key names the app.
+/// BaoCode's own user agent, for magpie and for every upstream that is not
+/// Claude's ([upstreamUserAgent]): there Claude Code's is answered as Claude
+/// Code's model discovery, by ids made to pass its filter
+/// (`anthropic/magpie-<number>`, [Magpie.alias]); its name names the app.
 const baoCodeUserAgent = 'BaoCode/$appVersionString';
+
+/// Whether requests to [provider] go as Claude Code's: Anthropic's API, or an
+/// upstream that speaks its Messages protocol (a relay of Claude's models,
+/// some of which serve only clients that look like its CLI). Every other
+/// upstream — magpie's gateway, an OpenAI-compatible one, Gemini's — is asked
+/// as BaoCode's own: it serves Pi's models as much as the app's
+/// (docs/claude-hardcoding-audit.md).
+bool speaksAsClaude(ModelProvider provider) =>
+    provider.protocol == ProviderProtocol.anthropic && !provider.followsMagpie;
+
+/// The user agent requests to [provider] go with: Claude Code's for one that
+/// speaks as Claude's ([speaksAsClaude]), BaoCode's for any other. An
+/// upstream's own `user-agent` header, from its settings, still stands over
+/// them ([customUpstreamHeaders]).
+String upstreamUserAgent(ModelProvider provider) =>
+    speaksAsClaude(provider) ? claudeCodeUserAgent : baoCodeUserAgent;
 
 /// The headers [provider] is asked with, [key] in them.
 Map<String, String> upstreamHeaders(ModelProvider provider, String? key) => {
-  'user-agent': provider.followsMagpie ? baoCodeUserAgent : claudeCodeUserAgent,
+  'user-agent': upstreamUserAgent(provider),
   if (provider.protocol == ProviderProtocol.anthropic)
     'anthropic-version': '2023-06-01',
   if (key != null && key.isNotEmpty)

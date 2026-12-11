@@ -1,5 +1,7 @@
 # BaoCode
 
+> **このリポジトリについて。** この GitHub リポジトリは上流リポジトリの GitHub フォークではなく、[baocode-dev/baocode](https://github.com/baocode-dev/baocode) を独立して公開したフォークで、Pi コーディングエージェントとの互換性を追加しています。上流プロジェクトとは提携しておらず、承認も受けていません。Pi の対応状況は [docs/pi.md](docs/pi.md) を参照してください。
+
 [English](README.md) · [简体中文](README_CN.md) · **日本語** · [Français](README_FR.md) · [Español](README_ES.md)
 
 **[Claude Code](https://github.com/anthropics/claude-code) のためのオープンソースのコントロールプレーン。単なるインターフェースではありません。**

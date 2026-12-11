@@ -29,13 +29,60 @@ class MockClaudeCodeTransport implements ClaudeCodeTransport {
   late String _model = launch?.model ?? 'default';
   late String? _effort = launch?.effort ?? 'high';
 
-  String get _resolvedModel => switch (_model) {
-    'default' || 'opus' => 'claude-opus-5-5',
-    'opus[1m]' => 'claude-opus-5-5[1m]',
-    'sonnet' => 'claude-sonnet-5',
-    'haiku' => 'claude-haiku-4-5',
-    final model => model,
-  };
+  /// The models it offers, as the CLI's answer to `initialize` lists them:
+  /// a neutral sample (Pi's example models), so that nothing here reads as
+  /// one vendor's newest. A model set at start, or by `set_model`, that is
+  /// none of these stands for itself.
+  static const models = [
+    {
+      'value': 'default',
+      'resolvedModel': 'pi-default',
+      'displayName': 'Auto',
+      'description': 'Balanced quality and speed',
+      'supportsEffort': true,
+      'supportedEffortLevels': ['low', 'medium', 'high', 'xhigh', 'max'],
+      'supportsAutoMode': true,
+    },
+    {
+      'value': 'gpt',
+      'resolvedModel': 'gpt-6.1-sol',
+      'displayName': 'GPT-6.1 Sol',
+      'description': 'Most capable',
+      'supportsEffort': true,
+      'supportedEffortLevels': ['low', 'medium', 'high', 'xhigh', 'max'],
+      'supportsAutoMode': true,
+    },
+    {
+      'value': 'gpt[1m]',
+      'resolvedModel': 'gpt-6.1-sol[1m]',
+      'displayName': 'GPT-6.1 Sol (1M context)',
+      'description': 'Most capable, for long sessions',
+      'supportsEffort': true,
+      'supportedEffortLevels': ['low', 'medium', 'high', 'xhigh', 'max'],
+      'supportsAutoMode': true,
+    },
+    {
+      'value': 'deepseek',
+      'resolvedModel': 'deepseek-v4.1-flash',
+      'displayName': 'DeepSeek V4.1 Flash',
+      'description': 'Fast and capable',
+      'supportsEffort': true,
+      'supportedEffortLevels': ['low', 'medium', 'high'],
+    },
+    {
+      'value': 'qwen',
+      'resolvedModel': 'qwen3.5-coder-flash',
+      'displayName': 'Qwen 3.5 Coder Flash',
+      'description': 'Fastest',
+    },
+  ];
+
+  String get _resolvedModel {
+    for (final model in models) {
+      if (model['value'] == _model) return model['resolvedModel'] as String;
+    }
+    return _model;
+  }
 
   int get _window => _resolvedModel.endsWith('[1m]') ? 1000000 : 200000;
 
@@ -165,67 +212,7 @@ class MockClaudeCodeTransport implements ClaudeCodeTransport {
               'builtin': true,
             },
           ],
-          'models': [
-            {
-              'value': 'default',
-              'resolvedModel': 'claude-opus-5-5',
-              'displayName': 'Auto',
-              'description': 'Balanced quality and speed',
-              'supportsEffort': true,
-              'supportedEffortLevels': [
-                'low',
-                'medium',
-                'high',
-                'xhigh',
-                'max',
-              ],
-              'supportsAutoMode': true,
-            },
-            {
-              'value': 'opus',
-              'resolvedModel': 'claude-opus-5-5',
-              'displayName': 'Opus 5.5',
-              'description': 'Most capable',
-              'supportsEffort': true,
-              'supportedEffortLevels': [
-                'low',
-                'medium',
-                'high',
-                'xhigh',
-                'max',
-              ],
-              'supportsAutoMode': true,
-            },
-            {
-              'value': 'opus[1m]',
-              'resolvedModel': 'claude-opus-5-5[1m]',
-              'displayName': 'Opus 5.5 (1M context)',
-              'description': 'Most capable, for long sessions',
-              'supportsEffort': true,
-              'supportedEffortLevels': [
-                'low',
-                'medium',
-                'high',
-                'xhigh',
-                'max',
-              ],
-              'supportsAutoMode': true,
-            },
-            {
-              'value': 'sonnet',
-              'resolvedModel': 'claude-sonnet-5',
-              'displayName': 'Sonnet 5',
-              'description': 'Fast and capable',
-              'supportsEffort': true,
-              'supportedEffortLevels': ['low', 'medium', 'high'],
-            },
-            {
-              'value': 'haiku',
-              'resolvedModel': 'claude-haiku-4-5',
-              'displayName': 'Haiku 4.5',
-              'description': 'Fastest',
-            },
-          ],
+          'models': models,
           'current_permission_mode': _permissionMode,
         });
       case 'interrupt':
@@ -385,7 +372,7 @@ class MockClaudeCodeTransport implements ClaudeCodeTransport {
     'message': {
       'id': id,
       'role': 'assistant',
-      'model': 'claude-opus-5-5',
+      'model': _resolvedModel,
       'content': content,
       'usage': _usages.putIfAbsent(id, _requestUsage),
     },
@@ -591,7 +578,7 @@ class MockClaudeCodeTransport implements ClaudeCodeTransport {
         'output_tokens': 480,
       },
       'modelUsage': {
-        'claude-opus-5-5': {'contextWindow': _window},
+        _resolvedModel: {'contextWindow': _window},
       },
     });
     _emit({

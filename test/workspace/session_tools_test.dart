@@ -348,23 +348,26 @@ void main() {
     final boss = await lead();
     expect(
       await call('session_new', {'text': 'x', 'model': 'gpt-0'}, from: boss.id),
-      allOf(contains('No model "gpt-0"'), contains('sonnet')),
+      allOf(contains('No model "gpt-0"'), contains('deepseek')),
     );
     final quick = started(
       await call('session_new', {
         'text': 'a look (quick)',
-        'model': 'sonnet',
+        'model': 'deepseek',
       }, from: boss.id),
     );
-    expect(quick.session.selected(KernelChoiceKind.model), 'sonnet');
+    expect(quick.session.selected(KernelChoiceKind.model), 'deepseek');
     // Those there are, as the user picks them; it says which it is on.
     expect(
       await call('session_models', const {}, from: boss.id),
-      allOf(contains('sonnet | Sonnet 5'), contains('haiku | Haiku 4.5')),
+      allOf(
+        contains('deepseek | DeepSeek V4.1 Flash'),
+        contains('qwen | Qwen 3.5 Coder Flash'),
+      ),
     );
     expect(
       await call('session_list', const {}, from: boss.id),
-      contains('Sonnet 5 (sonnet)'),
+      contains('DeepSeek V4.1 Flash (deepseek)'),
     );
     // Moved to another with what it is sent.
     await until(() => fromAgents(boss).isNotEmpty);
@@ -373,11 +376,11 @@ void main() {
       await call('session_send', {
         'session': SessionTools.idOf(quick),
         'text': 'another look (quick)',
-        'model': 'haiku',
+        'model': 'qwen',
       }, from: boss.id),
       startsWith('Sent'),
     );
-    expect(quick.session.selected(KernelChoiceKind.model), 'haiku');
+    expect(quick.session.selected(KernelChoiceKind.model), 'qwen');
 
     Future<void> git(List<String> arguments) async {
       final result = await Process.run('git', arguments, workingDirectory: app);
@@ -508,59 +511,56 @@ void main() {
     );
   });
 
-  test(
-    'session_new nests child under caller (same or cross-project, one level '
-    'deep) and persists once its id arrives',
-    () async {
-      final otherRoot = Directory.systemTemp
-          .createTempSync('session-tools-other')
-          .resolveSymbolicLinksSync();
-      addTearDown(() => Directory(otherRoot).deleteSync(recursive: true));
-      final otherDir = p.join(otherRoot, 'other');
-      Directory(otherDir).createSync();
-      await workspace.openFolder(otherDir);
-      final other = workspace.projectAt(otherDir);
+  test('session_new nests child under caller (same or cross-project, one level '
+      'deep) and persists once its id arrives', () async {
+    final otherRoot = Directory.systemTemp
+        .createTempSync('session-tools-other')
+        .resolveSymbolicLinksSync();
+    addTearDown(() => Directory(otherRoot).deleteSync(recursive: true));
+    final otherDir = p.join(otherRoot, 'other');
+    Directory(otherDir).createSync();
+    await workspace.openFolder(otherDir);
+    final other = workspace.projectAt(otherDir);
 
-      final boss = await lead();
-      final childAnswer = await call('session_new', {
-        'text': 'child task (quick)',
-        'title': 'Child',
-      }, from: boss.id);
-      final child = started(childAnswer);
-      // Nested immediately, even before its session id is assigned.
-      expect(workspace.parentOf(child), same(boss));
-      expect(workspace.asidesOf(boss), contains(same(child)));
-      expect(workspace.asidesAt(boss), isEmpty);
+    final boss = await lead();
+    final childAnswer = await call('session_new', {
+      'text': 'child task (quick)',
+      'title': 'Child',
+    }, from: boss.id);
+    final child = started(childAnswer);
+    // Nested immediately, even before its session id is assigned.
+    expect(workspace.parentOf(child), same(boss));
+    expect(workspace.asidesOf(boss), contains(same(child)));
+    expect(workspace.asidesAt(boss), isEmpty);
 
-      await until(() => child.id != null);
-      expect(workspace.parentOf(child), same(boss));
-      expect(workspace.asidesByParent[boss], contains(same(child)));
+    await until(() => child.id != null);
+    expect(workspace.parentOf(child), same(boss));
+    expect(workspace.asidesByParent[boss], contains(same(child)));
 
-      // Cross-project child also nests under the same parent.
-      final crossAnswer = await call('session_new', {
-        'text': 'cross project task (quick)',
-        'project': 'other',
-        'title': 'Cross',
-      }, from: boss.id);
-      final cross = started(crossAnswer);
-      expect(cross.project, other);
-      expect(workspace.parentOf(cross), same(boss));
+    // Cross-project child also nests under the same parent.
+    final crossAnswer = await call('session_new', {
+      'text': 'cross project task (quick)',
+      'project': 'other',
+      'title': 'Cross',
+    }, from: boss.id);
+    final cross = started(crossAnswer);
+    expect(cross.project, other);
+    expect(workspace.parentOf(cross), same(boss));
 
-      // Child started by a child stays one level deep under the root parent.
-      final grandAnswer = await call('session_new', {
-        'text': 'grandchild task (quick)',
-        'title': 'Grand',
-      }, from: child.id);
-      final grand = started(grandAnswer);
-      expect(workspace.parentOf(grand), same(boss));
-      expect(workspace.asidesOf(boss), [same(child), same(cross), same(grand)]);
+    // Child started by a child stays one level deep under the root parent.
+    final grandAnswer = await call('session_new', {
+      'text': 'grandchild task (quick)',
+      'title': 'Grand',
+    }, from: child.id);
+    final grand = started(grandAnswer);
+    expect(workspace.parentOf(grand), same(boss));
+    expect(workspace.asidesOf(boss), [same(child), same(cross), same(grand)]);
 
-      // Detaching promotes it back to a top-level conversation.
-      workspace.detach(cross);
-      expect(workspace.parentOf(cross), isNull);
-      expect(workspace.asidesOf(boss), [same(child), same(grand)]);
-    },
-  );
+    // Detaching promotes it back to a top-level conversation.
+    workspace.detach(cross);
+    expect(workspace.parentOf(cross), isNull);
+    expect(workspace.asidesOf(boss), [same(child), same(grand)]);
+  });
 }
 
 /// The mock's, each launch under a session id of its own. A message with

@@ -76,6 +76,7 @@ class Harness {
           'HOME': root,
           'PATH': Platform.environment['PATH'] ?? '/usr/bin:/bin',
           'ANTHROPIC_API_KEY': 'test-key',
+          'BAOCODE_MODEL': 'test-model',
           'CLAUDE_CONFIG_DIR': config,
           ...environment,
         },

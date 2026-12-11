@@ -68,11 +68,13 @@ extension on CustomizationScope {
   };
 }
 
-/// Claude Code's customizations, in place of the chat: a chip for each
-/// kind (skills, subagents, commands, rules, MCP servers, hooks, plugins),
-/// the user's and the project's of each; skills, subagents, commands and
-/// rules made new, edited and deleted here, the others' files edited or
-/// shown.
+/// A kernel's customizations, in place of the chat: a chip for each kind it
+/// has (Claude Code's skills, subagents, commands, rules, MCP servers,
+/// hooks, plugins, and the memories it keeps; Pi's skills, commands, rules
+/// and MCP servers), the user's and the project's of each; skills,
+/// subagents, commands and rules made new, edited and deleted here, the
+/// others' files edited or shown. What a kernel has none of is not shown
+/// at all, whatever the store finds under it.
 class CustomizeView extends StatefulWidget {
   const CustomizeView({
     super.key,
@@ -81,6 +83,7 @@ class CustomizeView extends StatefulWidget {
     required this.onClose,
     this.project,
     this.kind = CustomizationKind.skills,
+    this.kernelId = 'claude-code',
     this.leading,
     this.titleBarInset = 12,
     this.onOpenFile,
@@ -107,6 +110,12 @@ class CustomizeView extends StatefulWidget {
   /// The one shown first; the user's alone when null.
   final Project? project;
   final CustomizationKind kind;
+
+  /// The kernel whose customizations these are (`CurrentKernel.id`): its
+  /// kinds are the ones the page has a chip for, and the paths it keeps
+  /// them in. Claude Code's unless it is Pi's.
+  final String kernelId;
+
   final VoidCallback onClose;
 
   /// The title bar's first widget, right of [titleBarInset]: the
@@ -139,7 +148,7 @@ class CustomizeView extends StatefulWidget {
 }
 
 class CustomizeViewState extends State<CustomizeView> {
-  late CustomizationKind _kind = widget.kind;
+  late CustomizationKind _kind = _kindOr(widget.kind);
   late Project? _project = widget.project;
   final TextEditingController _query = TextEditingController();
   final _scroll = SmoothScrollController();
@@ -153,6 +162,22 @@ class CustomizeViewState extends State<CustomizeView> {
 
   CustomizationKind get kind => _kind;
 
+  /// Whether these are Pi's, which has fewer kinds than Claude Code and
+  /// keeps them elsewhere.
+  bool get _pi => widget.kernelId == piKernelId;
+
+  /// The kinds of customization the kernel has, in the page's order: the
+  /// chips it has.
+  List<CustomizationKind> get _kinds => [
+    for (final kind in CustomizationKind.values)
+      if (kernelHasKind(widget.kernelId, kind)) kind,
+  ];
+
+  /// [kind], or the kind the page opens on where the kernel has no such
+  /// kind.
+  CustomizationKind _kindOr(CustomizationKind kind) =>
+      kernelHasKind(widget.kernelId, kind) ? kind : CustomizationKind.skills;
+
   @override
   void initState() {
     super.initState();
@@ -164,13 +189,21 @@ class CustomizeViewState extends State<CustomizeView> {
   @override
   void didUpdateWidget(CustomizeView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.store, widget.store)) {
+    final otherStore = !identical(oldWidget.store, widget.store);
+    final otherKernel = oldWidget.kernelId != widget.kernelId;
+    if (otherStore) {
       // Another machine's: from its own projects, the list again.
       _project = widget.project;
       _open = null;
       _items = null;
       _error = null;
       if (oldWidget.kind != widget.kind) _kind = widget.kind;
+    }
+    if (otherStore || otherKernel) {
+      // The kernel's own kinds, and the files it keeps them in: another
+      // kernel may have fewer, and none of what was open.
+      _kind = _kindOr(_kind);
+      _open = null;
       unawaited(_load());
     } else if (oldWidget.kind != widget.kind) {
       show(widget.kind);
@@ -194,8 +227,9 @@ class CustomizeViewState extends State<CustomizeView> {
     super.dispose();
   }
 
-  /// Shows [kind]'s list.
+  /// Shows [kind]'s list; none where the kernel has no such kind.
   void show(CustomizationKind kind) {
+    if (!kernelHasKind(widget.kernelId, kind)) return;
     setState(() {
       _kind = kind;
       _open = null;
@@ -531,14 +565,18 @@ class CustomizeViewState extends State<CustomizeView> {
         ?(_project == null ? null : CustomizationScope.project)
       else ...[
         CustomizationScope.user,
-        if (_kind == CustomizationKind.skills ||
-            _kind == CustomizationKind.mcps)
+        // claude.ai's own: the skills and connectors synced to the user.
+        if (!_pi &&
+            (_kind == CustomizationKind.skills ||
+                _kind == CustomizationKind.mcps))
           CustomizationScope.synced,
         if (_project != null) ...[
           CustomizationScope.project,
-          if (_kind == CustomizationKind.rules ||
-              _kind == CustomizationKind.mcps ||
-              _kind == CustomizationKind.hooks)
+          // A project's own settings file, which Pi has none of.
+          if (!_pi &&
+              (_kind == CustomizationKind.rules ||
+                  _kind == CustomizationKind.mcps ||
+                  _kind == CustomizationKind.hooks))
             CustomizationScope.local,
         ],
       ],
@@ -624,7 +662,7 @@ class CustomizeViewState extends State<CustomizeView> {
           ),
         ),
         Container(width: 1, height: 16, color: AppColors.partBorder),
-        for (final kind in CustomizationKind.values)
+        for (final kind in _kinds)
           _Chip(
             selected: kind == _kind,
             onTap: () => show(kind),
@@ -643,7 +681,11 @@ class CustomizeViewState extends State<CustomizeView> {
         _kind.creatable &&
         (scope == CustomizationScope.user ||
             scope == CustomizationScope.project);
-    final configurable = _kind.configuredIn(scope);
+    final configurable =
+        _kind.configuredIn(scope) ||
+        (_pi &&
+            _kind == CustomizationKind.mcps &&
+            scope == CustomizationScope.user);
     // Where none are, what is said of adding some is shown: all but those
     // synced from claude.ai.
     final shownEmpty =
@@ -837,7 +879,10 @@ class CustomizeViewState extends State<CustomizeView> {
   /// The name of the file [_kind] is kept in for [scope] (see
   /// [CustomizationKind.configuredIn]).
   String _configName(CustomizationScope scope) => switch ((_kind, scope)) {
-    (CustomizationKind.mcps, _) => '.mcp.json',
+    (CustomizationKind.mcps, _) =>
+      scope == CustomizationScope.user
+          ? 'mcp.json'
+          : projectMcpFileName(widget.kernelId, _paths),
     (_, CustomizationScope.local) => 'settings.local.json',
     _ => 'settings.json',
   };
@@ -845,6 +890,9 @@ class CustomizeViewState extends State<CustomizeView> {
   /// What a group with none says: where some come from.
   String _emptyText(AppLocalizations l10n, CustomizationScope scope) =>
       switch ((_kind, scope)) {
+        // Pi's own servers are added in its own files, which the group's
+        // Edit action opens: no Claude Code command named here.
+        (CustomizationKind.mcps, _) when _pi => l10n.customizeEmpty,
         (CustomizationKind.plugins, _) => l10n.customizeEmptyPlugins,
         (CustomizationKind.memory, _) => l10n.customizeEmptyMemory,
         (CustomizationKind.mcps, CustomizationScope.user) =>

@@ -314,9 +314,10 @@ class ModelCatalog {
     _ => null,
   };
 
-  /// The model [alias] (or id) stands for: `opus` the newest Opus, `default`
-  /// what the environment sets else Opus. A `[1m]` suffix is kept off: every
-  /// current model holds a million tokens.
+  /// The model [alias] (or id) stands for: `default` is the model the
+  /// environment configures; without one there is no implicit Claude
+  /// default. A `[1m]` suffix is kept off: every current model holds a
+  /// million tokens.
   String resolve(String? alias) {
     var name = (alias ?? defaultAlias).trim();
     if (name.toLowerCase().endsWith('[1m]')) {
@@ -324,7 +325,10 @@ class ModelCatalog {
     }
     switch (name.toLowerCase()) {
       case '' || defaultAlias:
-        return _envModel('ANTHROPIC_MODEL') ?? resolve('opus');
+        return _envModel('ANTHROPIC_MODEL') ??
+            _envModel('BAOCODE_MODEL') ??
+            _envModel('PI_MODEL') ??
+            '';
       case 'opus' || 'opusplan':
         return _envModel('ANTHROPIC_DEFAULT_OPUS_MODEL') ??
             _familyDefaults['opus']!;
@@ -345,7 +349,8 @@ class ModelCatalog {
   String get smallFast =>
       _envModel('ANTHROPIC_SMALL_FAST_MODEL') ??
       _envModel('ANTHROPIC_DEFAULT_HAIKU_MODEL') ??
-      _familyDefaults['haiku']!;
+      _envModel('BAOCODE_SMALL_FAST_MODEL') ??
+      resolve(defaultAlias);
 
   /// What [id] can do: the table's entry for it (or for the snapshot it
   /// names), else an unknown model's.
@@ -372,7 +377,11 @@ class ModelCatalog {
     Map<String, Object?> entry(String value, String? label, String role) {
       final resolved = resolve(value);
       final model = info(resolved);
-      final name = model.known ? model.name : resolved;
+      final name = resolved.isEmpty
+          ? 'Not configured'
+          : model.known
+          ? model.name
+          : resolved;
       final cost = model.inputPrice > 0
           ? ' · ${price(model.inputPrice)}/${price(model.outputPrice)} '
                 'per Mtok'

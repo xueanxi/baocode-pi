@@ -6427,6 +6427,23 @@ class AppLocalizationsEn extends AppLocalizations {
   String get claudePathSetting => 'Path';
 
   @override
+  String get piPathSetting => 'Path';
+
+  @override
+  String get piPathSettingDescription =>
+      'Empty: use the pi executable on PATH. A path: always that installation. Pi keeps its own models, login, skills, extensions and session history. (pi.path)';
+
+  @override
+  String get piPathSettingHint => 'On PATH';
+
+  @override
+  String get claudeAuxiliarySetting => 'Auxiliary features';
+
+  @override
+  String get claudeAuxiliarySettingDescription =>
+      'Allow Claude Code for automatic titles, commit messages and Composer Polish. Off by default; Pi chats do not need it. (claudeCode.auxiliary)';
+
+  @override
   String get claudePathSettingDescription =>
       'Empty: the newest Claude Code on this machine, downloaded if there is none. A path: always that one, e.g. one you built. (claudeCode.path)';
 

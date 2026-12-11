@@ -1,4 +1,6 @@
 # BaoCode
+
+> **About this repository.** This GitHub repository is not a GitHub fork of the upstream repository; it independently publishes a fork of [baocode-dev/baocode](https://github.com/baocode-dev/baocode) with Pi coding-agent compatibility. It is maintained independently and is not affiliated with or endorsed by the upstream project. See [Pi support](docs/pi.md).
 <a href="https://trendshift.io/repositories/289180?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-289180" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/289180/daily?language=Dart" alt="baocode-dev%2Fbaocode | Trendshift" width="250" height="55"/></a>
 
 **English** · [简体中文](README_CN.md) · [日本語](README_JA.md) · [Français](README_FR.md) · [Español](README_ES.md)

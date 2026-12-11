@@ -275,7 +275,7 @@ export LANG=en_US.UTF-8
             'id': 'msg_${id.substring(0, 8)}',
             'type': 'message',
             'role': 'assistant',
-            'model': 'claude-opus-5-5',
+            'model': 'gpt-6.1-sol',
             'content': [
               {'type': 'text', 'text': session.answer},
             ],

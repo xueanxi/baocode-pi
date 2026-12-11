@@ -168,8 +168,8 @@ void main() {
     await settleAnimations(tester);
 
     final menu = Rect.fromPoints(
-      tester.getTopLeft(find.text('Opus 5.5').last),
-      tester.getBottomRight(find.text('Haiku 4.5')),
+      tester.getTopLeft(find.text('GPT-6.1 Sol').last),
+      tester.getBottomRight(find.text('Qwen 3.5 Coder Flash')),
     );
     final window =
         Offset.zero & tester.view.physicalSize / tester.view.devicePixelRatio;
@@ -196,7 +196,7 @@ void main() {
     await tester.tapAt(tester.getCenter(model));
     await settleAnimations(tester);
     expect(find.text('Plan, edit and run code'), findsNothing);
-    expect(find.text('Haiku 4.5'), findsOneWidget);
+    expect(find.text('Qwen 3.5 Coder Flash'), findsOneWidget);
   });
 
   testWidgets('menu keys stay in the menu', (tester) async {
@@ -211,12 +211,12 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await settleAnimations(tester);
-    expect(find.text('Haiku 4.5'), findsNothing);
+    expect(find.text('Qwen 3.5 Coder Flash'), findsNothing);
     expect(session.itemCount, count);
     expect(
       find.descendant(
         of: find.byType(ComposerPicker).at(2),
-        matching: find.text('Opus 5.5 · High'),
+        matching: find.text('GPT-6.1 Sol · High'),
       ),
       findsOneWidget,
     );
@@ -225,10 +225,10 @@ void main() {
     await openEditorAtTop(tester);
     await tester.tapAt(tester.getCenter(historyPicker()));
     await settleAnimations(tester);
-    expect(find.text('Haiku 4.5'), findsOneWidget);
+    expect(find.text('Qwen 3.5 Coder Flash'), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await settleAnimations(tester);
-    expect(find.text('Haiku 4.5'), findsNothing);
+    expect(find.text('Qwen 3.5 Coder Flash'), findsNothing);
     expect(historyPicker(), findsOneWidget);
   });
 
@@ -264,7 +264,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     await tester.tapAt(tester.getCenter(historyPicker()));
     await settleAnimations(tester);
-    expect(find.text('Haiku 4.5'), findsOneWidget);
+    expect(find.text('Qwen 3.5 Coder Flash'), findsOneWidget);
 
     // Scroll back so the message (and its editor) is below the list.
     final position = tester
@@ -284,13 +284,13 @@ void main() {
     // Out of sight, then out of the overlay after the frame (its semantics
     // left as they were while the anchor's go).
     await tester.pump();
-    expect(find.text('Haiku 4.5'), findsNothing);
+    expect(find.text('Qwen 3.5 Coder Flash'), findsNothing);
 
     // Still open: back in view, back on screen.
     position.jumpTo(start);
     await tester.pump();
     await tester.pump();
-    expect(find.text('Haiku 4.5'), findsOneWidget);
+    expect(find.text('Qwen 3.5 Coder Flash'), findsOneWidget);
   });
 
   group('tooltip', () {

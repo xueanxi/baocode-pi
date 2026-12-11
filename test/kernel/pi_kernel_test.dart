@@ -1,0 +1,1161 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:baocode/chat/chat_models.dart';
+import 'package:baocode/chat/chat_session.dart';
+import 'package:baocode/kernel/agent_kernel.dart';
+import 'package:baocode/kernel/claude_code/claude_auxiliary_setting.dart';
+import 'package:baocode/kernel/claude_code/claude_haiku.dart';
+import 'package:baocode/kernel/claude_code/claude_sdk_tools.dart';
+import 'package:baocode/kernel/extension_switches.dart';
+import 'package:baocode/kernel/kernel_event.dart';
+import 'package:baocode/kernel/kernel_registry.dart';
+import 'package:baocode/kernel/kernel_types.dart';
+import 'package:baocode/kernel/mock/mock_kernels.dart';
+import 'package:baocode/kernel/pi/pi_history.dart';
+import 'package:baocode/kernel/pi/pi_kernel.dart';
+import 'package:baocode/kernel/pi/pi_session_catalog_io.dart';
+import 'package:baocode/kernel/pi/pi_transport.dart';
+import 'package:baocode/workspace/preference_store.dart';
+import 'package:baocode/workspace/workspace.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+const _descriptor = KernelDescriptor(
+  id: 'pi',
+  label: 'Pi',
+  icon: Icons.data_object_rounded,
+  description: 'Pi',
+  create: _unused,
+  localOnly: true,
+);
+
+PiKernel _unused(KernelContext context) =>
+    throw UnsupportedError('constructed by each test');
+
+void main() {
+  late _FakePi server;
+  late PiKernel kernel;
+  late List<KernelEvent> events;
+  late List<PiLaunch> launches;
+
+  setUp(() {
+    server = _FakePi();
+    launches = [];
+    events = [];
+    kernel = PiKernel(
+      _descriptor,
+      const KernelContext(cwd: '/project'),
+      start: (launch) async {
+        launches.add(launch);
+        return server;
+      },
+    );
+    kernel.events.listen(events.add);
+  });
+
+  tearDown(() => kernel.dispose());
+
+  Future<void> ready() async {
+    kernel.prepare();
+    await pumpEventQueue();
+    expect(kernel.health.status, KernelHealthStatus.ready);
+  }
+
+  test('renders BaoCode MCP tools with their kind and summary', () async {
+    final tool = ClaudeSdkTool(
+      name: 'pi_render_probe',
+      description: 'Probe',
+      inputSchema: {'type': 'object'},
+      kind: ToolKind.browser,
+      summary: (input, output) => 'Example page',
+      run: _unusedSdkTool,
+    );
+    ClaudeSdkTools.register(tool);
+    addTearDown(() => ClaudeSdkTools.unregister(tool.name));
+    await ready();
+    server.emit({
+      'type': 'tool_execution_start',
+      'toolCallId': 'sdk-1',
+      'toolName': 'mcp__baocode__pi_render_probe',
+      'args': <String, Object?>{},
+    });
+    final item = events.whereType<ItemUpserted>().last.item;
+    expect(item, isA<ToolCallItem>());
+    expect((item as ToolCallItem).kind, ToolKind.browser);
+    expect(item.target, 'Example page');
+  });
+
+  test('passes extension switches to the Pi process at launch', () async {
+    final previous = ExtensionSwitches.current;
+    ExtensionSwitches.current = () => const ExtensionSwitches(
+      disabledServers: {'example'},
+      disabledTools: {
+        'baocode': {'browser'},
+      },
+      disabledSkills: {'review'},
+    );
+    addTearDown(() => ExtensionSwitches.current = previous);
+    await ready();
+    expect(launches.single.switches.disabledServers, {'example'});
+    expect(launches.single.switches.disabledSkills, {'review'});
+    expect(launches.single.switches.toolEnabled('baocode', 'browser'), isFalse);
+  });
+
+  test('restarts an idle Pi session when extension switches change', () async {
+    kernel.dispose();
+    final changes = ValueNotifier(0);
+    final previousChanges = ExtensionSwitches.changes;
+    final previousCurrent = ExtensionSwitches.current;
+    var switches = ExtensionSwitches.none;
+    ExtensionSwitches.changes = changes;
+    ExtensionSwitches.current = () => switches;
+    addTearDown(() {
+      ExtensionSwitches.changes = previousChanges;
+      ExtensionSwitches.current = previousCurrent;
+      changes.dispose();
+    });
+    final restartedLaunches = <PiLaunch>[];
+    final servers = <_FakePi>[];
+    final restarted = PiKernel(
+      _descriptor,
+      const KernelContext(cwd: '/project'),
+      start: (launch) async {
+        restartedLaunches.add(launch);
+        final transport = _FakePi();
+        servers.add(transport);
+        return transport;
+      },
+    );
+    addTearDown(restarted.dispose);
+    restarted.prepare();
+    await pumpEventQueue();
+    switches = const ExtensionSwitches(disabledServers: {'example'});
+    changes.value++;
+    await pumpEventQueue();
+    expect(restartedLaunches, hasLength(2));
+    expect(
+      restartedLaunches.last.mcpSession,
+      isNot(restartedLaunches.first.mcpSession),
+    );
+    expect(restartedLaunches.last.switches.disabledServers, {'example'});
+  });
+
+  test('answers MCP tool approval requests in the Pi conversation', () async {
+    await ready();
+    final decision = launches.single.onMcpAsk!(
+      const ApprovalRequest(
+        id: 'mcp-approval',
+        title: 'Allow probe?',
+        toolName: 'probe',
+        preview: TextPreview('probe'),
+      ),
+    );
+    final request = events.whereType<InteractionRequested>().single;
+    expect(request.request.id, startsWith('pi-sdk:'));
+    kernel.answer(
+      request.request.id,
+      const ApprovalAnswer(ApprovalDecision.allowAlways),
+    );
+    expect(await decision, ApprovalDecision.allowAlways);
+    final before = events.whereType<InteractionRequested>().length;
+    expect(
+      await launches.single.onMcpAsk!(
+        const ApprovalRequest(
+          id: 'mcp-approval-again',
+          title: 'Allow probe?',
+          toolName: 'probe',
+          preview: TextPreview('probe'),
+        ),
+      ),
+      ApprovalDecision.allowAlways,
+    );
+    expect(events.whereType<InteractionRequested>(), hasLength(before));
+  });
+
+  test('reports a BaoCode model that Pi does not offer', () async {
+    kernel.dispose();
+    events.clear();
+    final other = PiKernel(
+      _descriptor,
+      KernelContext(
+        cwd: '/project',
+        settings: {KernelChoiceKind.model.name: 'upstream/model'},
+      ),
+      start: (_) async => server,
+    );
+    addTearDown(other.dispose);
+    other.events.listen(events.add);
+    other.prepare();
+    await pumpEventQueue();
+    expect(
+      events.whereType<ItemUpserted>().map((event) => event.item),
+      contains(
+        isA<NoticeItem>().having(
+          (notice) => notice.text,
+          'text',
+          contains('upstream/model'),
+        ),
+      ),
+    );
+  });
+
+  test('rechecks switches changed while Pi was starting', () async {
+    kernel.dispose();
+    final changes = ValueNotifier(0);
+    final previousChanges = ExtensionSwitches.changes;
+    final previousCurrent = ExtensionSwitches.current;
+    var switches = ExtensionSwitches.none;
+    ExtensionSwitches.changes = changes;
+    ExtensionSwitches.current = () => switches;
+    addTearDown(() {
+      ExtensionSwitches.changes = previousChanges;
+      ExtensionSwitches.current = previousCurrent;
+      changes.dispose();
+    });
+    final servers = <_FakePi>[];
+    final starting = PiKernel(
+      _descriptor,
+      const KernelContext(cwd: '/project'),
+      start: (_) async {
+        final transport = servers.isEmpty ? _SlowPi() : _FakePi();
+        servers.add(transport);
+        return transport;
+      },
+    );
+    addTearDown(starting.dispose);
+    starting.prepare();
+    await Future<void>.delayed(const Duration(milliseconds: 1));
+    switches = const ExtensionSwitches(disabledServers: {'example'});
+    changes.value++;
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+    await pumpEventQueue();
+    expect(servers, hasLength(2));
+    expect(starting.health.status, KernelHealthStatus.ready);
+    starting.send(const KernelTurn(id: 'after-start', text: 'hello'));
+    await pumpEventQueue();
+    expect(
+      servers.last.written.where((message) => message['type'] == 'prompt'),
+      hasLength(1),
+    );
+  });
+
+  test('rechecks switches changed during a restart', () async {
+    kernel.dispose();
+    final changes = ValueNotifier(0);
+    final previousChanges = ExtensionSwitches.changes;
+    final previousCurrent = ExtensionSwitches.current;
+    var switches = ExtensionSwitches.none;
+    ExtensionSwitches.changes = changes;
+    ExtensionSwitches.current = () => switches;
+    addTearDown(() {
+      ExtensionSwitches.changes = previousChanges;
+      ExtensionSwitches.current = previousCurrent;
+      changes.dispose();
+    });
+    final servers = <_FakePi>[];
+    final restarting = PiKernel(
+      _descriptor,
+      const KernelContext(cwd: '/project'),
+      start: (_) async {
+        final transport = _SlowPi();
+        servers.add(transport);
+        return transport;
+      },
+    );
+    addTearDown(restarting.dispose);
+    restarting.prepare();
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+    await pumpEventQueue();
+    switches = const ExtensionSwitches(disabledServers: {'one'});
+    changes.value++;
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    switches = const ExtensionSwitches(disabledServers: {'one', 'two'});
+    changes.value++;
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    await pumpEventQueue();
+    expect(servers.length, greaterThanOrEqualTo(3));
+    expect(restarting.health.status, KernelHealthStatus.ready);
+    restarting.send(const KernelTurn(id: 'after-restart', text: 'hello'));
+    await pumpEventQueue();
+    expect(
+      servers.last.written.where((message) => message['type'] == 'prompt'),
+      hasLength(1),
+    );
+  });
+
+  test('Pi is registered beside the existing kernels', () {
+    expect(KernelRegistry.pi.id, 'pi');
+    expect(KernelRegistry.pi.localOnly, isFalse);
+    expect(KernelRegistry.all.map((kernel) => kernel.id), contains('pi'));
+  });
+
+  test(
+    'discovers native models and streams a prompt, tools and usage',
+    () async {
+      await ready();
+      expect(kernel.model.options.first.id, 'mock/model');
+      expect(kernel.contextWindow, 200000);
+      expect(
+        kernel.commands.map((command) => command.name),
+        containsAll(['compact', 'skill:pdf']),
+      );
+
+      kernel.send(
+        const KernelTurn(id: 't1', text: 'inspect this', notes: ['a note']),
+      );
+      await pumpEventQueue();
+      final prompt = server.written.singleWhere((m) => m['type'] == 'prompt');
+      expect(prompt['message'], 'inspect this\n\na note');
+      expect(
+        server.written.singleWhere((m) => m['type'] == 'get_available_models'),
+        isNotNull,
+      );
+
+      server.emit({
+        'type': 'message_update',
+        'message': {'role': 'assistant', 'content': []},
+        'assistantMessageEvent': {'type': 'text_start', 'contentIndex': 0},
+      });
+      server.emit({
+        'type': 'message_update',
+        'message': {'role': 'assistant', 'content': []},
+        'assistantMessageEvent': {
+          'type': 'text_delta',
+          'contentIndex': 0,
+          'delta': 'Hello',
+        },
+      });
+      server.emit({
+        'type': 'message_update',
+        'message': {'role': 'assistant', 'content': []},
+        'assistantMessageEvent': {
+          'type': 'text_end',
+          'contentIndex': 0,
+          'content': 'Hello',
+        },
+      });
+      server.emit({
+        'type': 'tool_execution_start',
+        'toolCallId': 'call-1',
+        'toolName': 'read',
+        'args': {'path': 'lib/main.dart'},
+      });
+      server.emit({
+        'type': 'tool_execution_end',
+        'toolCallId': 'call-1',
+        'toolName': 'read',
+        'args': {'path': 'lib/main.dart'},
+        'result': {
+          'content': [
+            {'type': 'text', 'text': 'file contents'},
+          ],
+        },
+        'isError': false,
+      });
+      server.emit({
+        'type': 'message_end',
+        'message': {
+          'role': 'assistant',
+          'content': [],
+          'stopReason': 'stop',
+          'usage': {
+            'input': 10,
+            'output': 5,
+            'totalTokens': 15,
+            'cost': {'total': 0.01},
+          },
+        },
+      });
+      server.emit({'type': 'agent_settled'});
+
+      expect(events.whereType<TextDelta>().single.text, 'Hello');
+      final completed = events.whereType<ItemCompleted>().firstWhere(
+        (event) => event.item is AssistantTextItem,
+      );
+      expect((completed.item! as AssistantTextItem).raw, 'Hello');
+      final tool =
+          events
+                  .whereType<ItemUpserted>()
+                  .lastWhere((event) => event.id == 'call-1')
+                  .item
+              as ToolCallItem;
+      expect(tool.kind, ToolKind.read);
+      expect(tool.output, 'file contents');
+      expect(events.whereType<UsageReported>().single.usage.used, 15);
+      final ended = events.whereType<TurnEnded>().single;
+      expect(ended.usage?.inputTokens, 10);
+      expect(ended.usage?.costUsd, 0.01);
+    },
+  );
+
+  test('streams Pi 1.4 RPC text events without cumulative messages', () async {
+    await ready();
+    kernel.send(const KernelTurn(id: 't1', text: 'introduce this'));
+    await pumpEventQueue();
+
+    server.emit({
+      'type': 'message_update',
+      'usage': {'input': 10, 'output': 1, 'totalTokens': 11},
+      'assistantMessageEvent': {'type': 'text_start', 'contentIndex': 0},
+    });
+    server.emit({
+      'type': 'message_update',
+      'usage': {'input': 10, 'output': 2, 'totalTokens': 12},
+      'assistantMessageEvent': {
+        'type': 'text_delta',
+        'contentIndex': 0,
+        'delta': 'Hello',
+      },
+    });
+    server.emit({
+      'type': 'message_update',
+      'usage': {'input': 10, 'output': 3, 'totalTokens': 13},
+      'assistantMessageEvent': {
+        'type': 'text_end',
+        'contentIndex': 0,
+        'content': 'Hello',
+      },
+    });
+    server.emit({
+      'type': 'message_end',
+      'message': {
+        'role': 'assistant',
+        'content': [
+          {'type': 'text', 'text': 'Hello'},
+        ],
+        'stopReason': 'stop',
+        'usage': {'input': 10, 'output': 3, 'totalTokens': 13},
+      },
+    });
+    server.emit({'type': 'agent_settled'});
+
+    expect(events.whereType<TextDelta>().single.text, 'Hello');
+    final completed = events.whereType<ItemCompleted>().singleWhere(
+      (event) => event.item is AssistantTextItem,
+    );
+    expect((completed.item! as AssistantTextItem).raw, 'Hello');
+    expect(events.whereType<UsageReported>().last.usage.used, 13);
+    expect(events.whereType<TurnEnded>().single.interrupted, isFalse);
+  });
+
+  test('tracks Pi background tasks, streams output and stops them', () async {
+    await ready();
+    kernel.send(const KernelTurn(id: 't1', text: 'start a server'));
+    await pumpEventQueue();
+    server.emit({
+      'type': 'tool_execution_end',
+      'toolCallId': 'bg-1',
+      'toolName': 'baocode_background_bash',
+      'args': {'command': 'flutter run'},
+      'result': {
+        'content': const [],
+        'details': {
+          'baocodeBackgroundTask': {
+            'id': 'task-1',
+            'command': 'flutter run',
+            'outputFile': '/tmp/task/output.log',
+            'exitFile': '/tmp/task/exit-code',
+            'stopFile': '/tmp/task/stop',
+            'pid': 42,
+          },
+        },
+      },
+      'isError': false,
+    });
+    expect(kernel, isA<RunsBackgroundTasks>());
+    final task = events.whereType<TasksReported>().last.tasks.single;
+    expect(task.id, 'task-1');
+    expect(task.background, isTrue);
+    expect(task.status, CommandStatus.running);
+
+    kernel.stopTask('task-1');
+    await pumpEventQueue();
+    expect(server.files['/tmp/task/stop'], 'stop');
+
+    server.files['/tmp/task/output.log'] = 'server ready\n';
+    server.files['/tmp/task/exit-code'] = '0';
+    await Future<void>.delayed(const Duration(milliseconds: 1100));
+    await pumpEventQueue();
+    expect(
+      events.whereType<TasksReported>().last.tasks.single.status,
+      CommandStatus.succeeded,
+    );
+    final terminal =
+        events
+                .whereType<ItemUpserted>()
+                .lastWhere((event) => event.id == 'bg-1')
+                .item
+            as TerminalItem;
+    expect(terminal.background, isTrue);
+    expect(terminal.output, 'server ready\n');
+    expect(terminal.status, CommandStatus.succeeded);
+  });
+
+  test('marks background tasks failed when Pi exits', () async {
+    await ready();
+    server.emit({
+      'type': 'tool_execution_end',
+      'toolCallId': 'bg-1',
+      'toolName': 'baocode_background_bash',
+      'args': {'command': 'watch'},
+      'result': {
+        'content': const [],
+        'details': {
+          'baocodeBackgroundTask': {
+            'id': 'task-1',
+            'command': 'watch',
+            'outputFile': '/tmp/task/output.log',
+            'exitFile': '/tmp/task/exit-code',
+            'stopFile': '/tmp/task/stop',
+            'pid': 42,
+          },
+        },
+      },
+      'isError': false,
+    });
+    server.close();
+    await pumpEventQueue();
+    final task = events.whereType<TasksReported>().last.tasks.single;
+    expect(task.status, CommandStatus.failed);
+    expect(task.summary, 'Pi stopped');
+    expect(task.stoppable, isFalse);
+  });
+
+  test('reports Pi edit patches for diff review and undo', () async {
+    await ready();
+    kernel.send(const KernelTurn(id: 't1', text: 'edit it'));
+    await pumpEventQueue();
+    const patch =
+        '--- lib/a.dart\n+++ lib/a.dart\n@@ -1,2 +1,2 @@\n keep\n-old\n+new\n';
+    server.emit({
+      'type': 'tool_execution_start',
+      'toolCallId': 'edit-1',
+      'toolName': 'edit',
+      'args': {
+        'path': 'lib/a.dart',
+        'edits': [
+          {'oldText': 'old', 'newText': 'new'},
+        ],
+      },
+    });
+    server.emit({
+      'type': 'tool_execution_end',
+      'toolCallId': 'edit-1',
+      'toolName': 'edit',
+      'args': {
+        'path': 'lib/a.dart',
+        'edits': [
+          {'oldText': 'old', 'newText': 'new'},
+        ],
+      },
+      'result': {
+        'content': const [],
+        'details': {'patch': patch},
+      },
+      'isError': false,
+    });
+    final edited = events.whereType<FileEdited>().single;
+    expect(edited.turnId, 't1');
+    expect(edited.change.path, 'lib/a.dart');
+    expect((edited.change.added, edited.change.removed), (1, 1));
+    expect((edited.original! as OriginalByPatch).diff, patch);
+    final card =
+        events
+                .whereType<ItemUpserted>()
+                .lastWhere((event) => event.id == 'edit-1:diff')
+                .item
+            as CodeDiffItem;
+    expect(card.added, 1);
+    expect(card.removed, 1);
+  });
+
+  test(
+    'reports new and overwritten Pi writes with their original text',
+    () async {
+      await ready();
+      kernel.send(const KernelTurn(id: 't1', text: 'write it'));
+      await pumpEventQueue();
+      server.emit({
+        'type': 'tool_execution_end',
+        'toolCallId': 'write-1',
+        'toolName': 'write',
+        'args': {'path': 'lib/new.dart', 'content': 'new\n'},
+        'result': {
+          'content': const [],
+          'details': {
+            'baocodeOriginal': {'exists': false, 'text': ''},
+          },
+        },
+        'isError': false,
+      });
+      server.emit({
+        'type': 'tool_execution_end',
+        'toolCallId': 'write-2',
+        'toolName': 'write',
+        'args': {'path': 'lib/old.dart', 'content': 'after\n'},
+        'result': {
+          'content': const [],
+          'details': {
+            'baocodeOriginal': {'exists': true, 'text': 'before\n'},
+          },
+        },
+        'isError': false,
+      });
+      server.emit({
+        'type': 'tool_execution_end',
+        'toolCallId': 'write-3',
+        'toolName': 'write',
+        'args': {'path': '.env', 'content': 'SECRET=value\n'},
+        'result': {'content': const [], 'details': const <String, Object?>{}},
+        'isError': false,
+      });
+      final edits = events.whereType<FileEdited>().toList();
+      expect(edits.first.change.kind, FileChangeKind.added);
+      expect((edits.first.original! as OriginalText).text, isNull);
+      expect(edits[1].change.kind, FileChangeKind.modified);
+      expect((edits[1].original! as OriginalText).text, 'before\n');
+      final overwriteDiff =
+          events
+                  .whereType<ItemUpserted>()
+                  .lastWhere((event) => event.id == 'write-2:diff')
+                  .item
+              as CodeDiffItem;
+      expect((overwriteDiff.added, overwriteDiff.removed), (1, 1));
+      expect(edits[2].change.path, '.env');
+      expect(edits[2].change.tracked, isFalse);
+      expect(edits[2].original, isNull);
+      expect(
+        events.whereType<ItemUpserted>().where(
+          (event) => event.id == 'write-3:diff',
+        ),
+        isEmpty,
+      );
+    },
+  );
+
+  test('bridges Pi confirmations and remembers session approval', () async {
+    await ready();
+    kernel.send(const KernelTurn(id: 't1', text: 'run it'));
+    await pumpEventQueue();
+
+    server.emit({
+      'type': 'extension_ui_request',
+      'id': 'native-1',
+      'method': 'confirm',
+      'title': 'Allow bash?',
+      'message': '{"command":"flutter test"}',
+    });
+    final requests = events.whereType<InteractionRequested>().toList();
+    expect(requests, hasLength(1));
+    final request = requests.single.request as ApprovalRequest;
+    expect((request.preview as TextPreview).text, contains('flutter test'));
+    kernel.answer(
+      request.id,
+      const ApprovalAnswer(ApprovalDecision.allowAlways),
+    );
+    kernel.answer(request.id, const ApprovalAnswer(ApprovalDecision.deny));
+    expect(
+      server.written.where((m) => m['type'] == 'extension_ui_response').single,
+      containsPair('confirmed', true),
+    );
+
+    server.emit({
+      'type': 'extension_ui_request',
+      'id': 'native-2',
+      'method': 'confirm',
+      'title': 'Allow bash?',
+      'message': '{"command":"flutter test"}',
+    });
+    final responses = server.written
+        .where((m) => m['type'] == 'extension_ui_response')
+        .toList();
+    expect(responses.last['id'], 'native-2');
+    expect(responses.last['confirmed'], true);
+    expect(events.whereType<InteractionRequested>().length, 1);
+  });
+
+  test('queues messages, cancels and reorders them', () async {
+    await ready();
+    kernel.send(const KernelTurn(id: 't1', text: 'first'));
+    await pumpEventQueue();
+    kernel
+      ..send(const KernelTurn(id: 't2', text: 'second'))
+      ..send(const KernelTurn(id: 't3', text: 'third'));
+    final user =
+        events
+                .whereType<ItemUpserted>()
+                .lastWhere((event) => event.id == 't2')
+                .item
+            as UserMessageItem;
+    expect(user.queued, isTrue);
+    expect(await kernel.cancelQueued('t2'), isTrue);
+    expect(await kernel.cancelQueued('t2'), isFalse);
+    expect(events.whereType<ItemRemoved>().single.id, 't2');
+
+    kernel.send(const KernelTurn(id: 't4', text: 'fourth'));
+    kernel.moveQueued('t4', 0);
+    expect(events.whereType<QueueReordered>().last.ids, ['t4', 't3']);
+    server.emit({'type': 'agent_settled'});
+    await pumpEventQueue();
+    final prompts = server.written.where((m) => m['type'] == 'prompt').toList();
+    expect(prompts.map((m) => m['message']), ['first', 'fourth']);
+  });
+
+  test('selects Pi models and thinking levels over RPC', () async {
+    await ready();
+    kernel.model.select('mock/other');
+    kernel.effort.select('mock/other', 'high');
+    await pumpEventQueue();
+    expect(
+      server.written.singleWhere((m) => m['type'] == 'set_model'),
+      containsPair('modelId', 'other'),
+    );
+    expect(
+      server.written.where((m) => m['type'] == 'set_thinking_level').last,
+      containsPair('level', 'high'),
+    );
+  });
+
+  test('restart supersedes an in-flight start without leaking it', () async {
+    final first = Completer<PiTransport>();
+    final firstServer = _FakePi();
+    final secondServer = _FakePi();
+    var starts = 0;
+    kernel.dispose();
+    kernel = PiKernel(
+      _descriptor,
+      const KernelContext(cwd: '/project'),
+      start: (_) {
+        starts++;
+        return starts == 1 ? first.future : Future.value(secondServer);
+      },
+    );
+    kernel.prepare();
+    await pumpEventQueue();
+    kernel.restart();
+    await pumpEventQueue();
+    first.complete(firstServer);
+    await pumpEventQueue();
+    expect(starts, 2);
+    expect(firstServer.closed, isTrue);
+    expect(kernel.health.status, KernelHealthStatus.ready);
+    expect(secondServer.written.any((m) => m['type'] == 'get_state'), isTrue);
+  });
+
+  test('a handled slash command settles without agent_settled', () async {
+    await ready();
+    server.promptDisposition = 'handled';
+    kernel.send(const KernelTurn(id: 't1', text: '/compact'));
+    await pumpEventQueue();
+    expect(events.whereType<TurnEnded>().single.turnId, 't1');
+  });
+
+  test('older Pi handled commands settle through an idle probe', () async {
+    await ready();
+    kernel.send(const KernelTurn(id: 't1', text: '/compact'));
+    await pumpEventQueue();
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    await pumpEventQueue();
+    expect(events.whereType<TurnEnded>().single.turnId, 't1');
+  });
+
+  test(
+    'permission changes during a turn do not misreport the active mode',
+    () async {
+      await ready();
+      kernel.send(const KernelTurn(id: 't1', text: 'run it'));
+      await pumpEventQueue();
+      kernel.permission.select('full-access');
+      expect(kernel.permission.selected, 'supervised');
+      expect(launches.single.permissionMode, PiPermissionMode.supervised);
+    },
+  );
+
+  test('ignores fire-and-forget extension UI updates', () async {
+    await ready();
+    server.emit({
+      'type': 'extension_ui_request',
+      'id': 'status-1',
+      'method': 'setStatus',
+      'statusKey': 'work',
+      'statusText': 'Working',
+    });
+    server.emit({
+      'type': 'extension_ui_request',
+      'id': 'title-1',
+      'method': 'setTitle',
+      'title': 'New title',
+    });
+    expect(events.whereType<InteractionRequested>(), isEmpty);
+  });
+
+  test('cancels a pending Pi confirmation when its turn ends', () async {
+    await ready();
+    kernel.send(const KernelTurn(id: 't1', text: 'run it'));
+    await pumpEventQueue();
+    server.emit({
+      'type': 'extension_ui_request',
+      'id': 'native-1',
+      'method': 'confirm',
+      'title': 'Allow bash?',
+      'message': 'flutter test',
+    });
+    server.emit({'type': 'agent_settled'});
+    final response = server.written.singleWhere(
+      (message) => message['type'] == 'extension_ui_response',
+    );
+    expect(response['id'], 'native-1');
+    expect(response['cancelled'], true);
+    expect(
+      events.whereType<InteractionResolved>().single.requestId,
+      'pi-ui:native-1',
+    );
+  });
+
+  test(
+    'loads native history and passes the session file when resuming',
+    () async {
+      server = _FakePi();
+      kernel.dispose();
+      kernel = PiKernel(
+        _descriptor,
+        KernelContext(
+          cwd: '/project',
+          resume: SessionRecord(
+            id: 'session-1',
+            title: 'Earlier',
+            updatedAt: DateTime(2026),
+            cwd: '/project',
+            path: '/sessions/session-1.jsonl',
+          ),
+        ),
+        start: (launch) async {
+          launches.add(launch);
+          return server;
+        },
+        readHistory: (_) async => [
+          (id: 'old', item: const UserMessageItem(text: 'Earlier question')),
+        ],
+      );
+      events = [];
+      kernel.events.listen(events.add);
+      await ready();
+      expect(launches.single.sessionPath, '/sessions/session-1.jsonl');
+      expect(kernel.loadingHistory, isFalse);
+      final history = events.whereType<HistoryPrepended>().single;
+      expect(
+        (history.items.single.$2 as UserMessageItem).text,
+        'Earlier question',
+      );
+    },
+  );
+
+  test(
+    'fails closed when the Pi permission extension reports an error',
+    () async {
+      await ready();
+      server.emit({'type': 'extension_error', 'error': 'hook failed'});
+      expect(kernel.health.status, KernelHealthStatus.failed);
+      expect(kernel.health.message, 'Pi extension failed to load');
+      expect(server.closed, isTrue);
+    },
+  );
+
+  test('renames the native Pi session', () async {
+    await ready();
+
+    kernel.rename('A useful title');
+    await pumpEventQueue();
+
+    final rename = server.written.singleWhere(
+      (message) => message['type'] == 'set_session_name',
+    );
+    expect(rename['title'], 'A useful title');
+  });
+
+  test('reports a failed process to the UI', () async {
+    await ready();
+    server.emit({
+      'type': 'baocode_process_exit',
+      'code': 1,
+      'detail': 'missing API key',
+    });
+    expect(kernel.health.status, KernelHealthStatus.failed);
+    expect(kernel.health.detail, 'missing API key');
+  });
+  testWidgets('migrates a remembered Claude default to Pi only once', (
+    tester,
+  ) async {
+    final store = MemoryPreferenceStore({'kernel': 'claude-code'});
+    final workspace = Workspace(
+      kernels: [MockKernels.claudeCode, MockKernels.pi],
+      preferences: store,
+    );
+    addTearDown(workspace.dispose);
+    await tester.runAsync(workspace.load);
+    expect(workspace.preferredKernel.id, 'pi');
+
+    final kept = MemoryPreferenceStore({
+      'kernel': 'claude-code',
+      'piDefaultMigrated': true,
+    });
+    final unchanged = Workspace(
+      kernels: [MockKernels.claudeCode, MockKernels.pi],
+      preferences: kept,
+    );
+    addTearDown(unchanged.dispose);
+    await tester.runAsync(unchanged.load);
+    expect(unchanged.preferredKernel.id, 'claude-code');
+  });
+
+  test(
+    'Claude auxiliary calls can be disabled before any CLI starts',
+    () async {
+      final previous = ClaudeAuxiliarySetting.enabled;
+      ClaudeAuxiliarySetting.enabled = () => false;
+      addTearDown(() => ClaudeAuxiliarySetting.enabled = previous);
+      await expectLater(
+        askClaudeHaiku('system', 'prompt'),
+        throwsA(
+          isA<ClaudeHaikuException>().having(
+            (error) => error.message,
+            'message',
+            contains('disabled'),
+          ),
+        ),
+      );
+    },
+  );
+
+  test('kernels marked local-only are not selected for SSH projects', () {
+    final session = ChatSession(
+      kernel: _descriptor,
+      kernels: [_descriptor, MockKernels.claudeCode],
+      kernelContext: const KernelContext(cwd: 'ssh://host/project'),
+      historyCount: 0,
+    );
+    addTearDown(session.dispose);
+    expect(session.kernels.map((kernel) => kernel.id), ['claude-code']);
+    expect(session.kernel.id, 'claude-code');
+  });
+
+  test('decodes Pi native history without treating state as messages', () {
+    final records = decodePiHistory([
+      jsonEncode({
+        'type': 'session',
+        'id': 's1',
+        'cwd': '/project',
+        'timestamp': '2026-01-01T00:00:00Z',
+      }),
+      jsonEncode({
+        'type': 'message',
+        'id': 'm1',
+        'timestamp': '2026-01-01T00:00:01Z',
+        'message': {
+          'role': 'user',
+          'content': [
+            {'type': 'text', 'text': 'Hello Pi'},
+          ],
+        },
+      }),
+      jsonEncode({
+        'type': 'message',
+        'id': 'm2',
+        'timestamp': '2026-01-01T00:00:02Z',
+        'message': {
+          'role': 'assistant',
+          'content': [
+            {'type': 'text', 'text': 'Hello back'},
+          ],
+        },
+      }),
+    ]);
+    expect(records.map((record) => record.id), ['m1', 'm2:0']);
+    expect((records.first.item as UserMessageItem).text, 'Hello Pi');
+    expect((records.last.item as AssistantTextItem).raw, 'Hello back');
+  });
+
+  test('lists and deletes native Pi session files', () async {
+    final dir = await Directory.systemTemp.createTemp('baocode-pi-test-');
+    addTearDown(() => dir.delete(recursive: true));
+    final file = File('${dir.path}/session.jsonl');
+    await file.writeAsString(
+      [
+        jsonEncode({
+          'type': 'session',
+          'id': 's1',
+          'cwd': '/project',
+          'timestamp': '2026-01-01T00:00:00Z',
+        }),
+        jsonEncode({
+          'type': 'session_info',
+          'id': 'info',
+          'name': 'Named session',
+          'timestamp': '2026-01-01T00:00:01Z',
+        }),
+        jsonEncode({
+          'type': 'message',
+          'id': 'm1',
+          'timestamp': '2026-01-01T00:00:02Z',
+          'message': {'role': 'user', 'content': 'First prompt'},
+        }),
+      ].join('\n'),
+    );
+    final storage = PiSessionStorage(root: dir);
+    final projects = await storage.projects();
+    expect(projects.single.path, '/project');
+    expect(projects.single.sessions.single.title, 'Named session');
+    expect((await storage.sessionsIn('/project')).single.id, 's1');
+    await storage.delete('s1');
+    expect(await file.exists(), isFalse);
+  });
+}
+
+Future<Object> _unusedSdkTool(
+  Map<String, Object?> input,
+  ClaudeSdkCall call,
+) async => '';
+
+class _SlowPi extends _FakePi {
+  bool _delayed = false;
+  bool _closed = false;
+
+  @override
+  void write(Map<String, Object?> message) {
+    if (!_delayed && message['type'] == 'get_state') {
+      _delayed = true;
+      Timer(const Duration(milliseconds: 20), () {
+        if (!_closed) super.write(message);
+      });
+      return;
+    }
+    super.write(message);
+  }
+
+  @override
+  void close() {
+    _closed = true;
+    super.close();
+  }
+}
+
+class _FakePi implements PiTransport, PiTaskHost {
+  final StreamController<Map<String, Object?>> _out =
+      StreamController.broadcast(sync: true);
+  final List<Map<String, Object?>> written = [];
+  final Map<String, String> files = {};
+  Object? promptDisposition;
+  bool closed = false;
+
+  @override
+  Stream<Map<String, Object?>> get messages => _out.stream;
+
+  void emit(Map<String, Object?> message) => _out.add(message);
+
+  void _respond(String id, String type, Map<String, Object?> data) => emit({
+    'id': id,
+    'type': 'response',
+    'command': type,
+    'success': true,
+    'data': data,
+  });
+
+  @override
+  void write(Map<String, Object?> message) {
+    written.add(message);
+    final id = message['id'] as String;
+    final type = message['type'] as String;
+    switch (type) {
+      case 'get_state':
+        _respond(id, type, {
+          'sessionId': 'session-1',
+          'sessionFile': '/sessions/session-1.jsonl',
+          'model': {
+            'provider': 'mock',
+            'id': 'model',
+            'name': 'Model',
+            'contextWindow': 200000,
+          },
+          'thinkingLevel': 'off',
+          'isStreaming': false,
+        });
+      case 'get_available_models':
+        _respond(id, type, {
+          'models': [
+            {
+              'provider': 'mock',
+              'id': 'model',
+              'name': 'Model',
+              'contextWindow': 200000,
+            },
+            {
+              'provider': 'mock',
+              'id': 'other',
+              'name': 'Other',
+              'contextWindow': 100000,
+            },
+          ],
+        });
+      case 'get_available_thinking_levels':
+        _respond(id, type, {
+          'levels': ['off', 'low', 'high'],
+        });
+      case 'get_commands':
+        _respond(id, type, {
+          'commands': const [
+            {
+              'name': 'skill:pdf',
+              'description': 'Read PDFs',
+              'source': 'skill',
+            },
+          ],
+        });
+      case 'set_model':
+        _respond(id, type, {
+          'provider': message['provider'],
+          'id': message['modelId'],
+          'contextWindow': 100000,
+        });
+      case 'set_thinking_level':
+      case 'abort':
+        _respond(id, type, {});
+      case 'prompt':
+        _respond(id, type, {'disposition': ?promptDisposition});
+      case 'extension_ui_response':
+        return;
+    }
+  }
+
+  @override
+  Future<String?> readTextFile(String path) async => files[path];
+
+  @override
+  Future<({String text, int nextOffset})> readTextRange(
+    String path,
+    int offset,
+    int maxBytes,
+  ) async {
+    final bytes = utf8.encode(files[path] ?? '');
+    if (offset >= bytes.length) return (text: '', nextOffset: offset);
+    final end = (offset + maxBytes).clamp(offset, bytes.length);
+    return (
+      text: utf8.decode(bytes.sublist(offset, end), allowMalformed: true),
+      nextOffset: end,
+    );
+  }
+
+  @override
+  Future<void> writeTextFile(String path, String text) async =>
+      files[path] = text;
+
+  @override
+  Future<void> get stopped => _out.done;
+
+  @override
+  void close() {
+    closed = true;
+    unawaited(_out.close());
+  }
+}

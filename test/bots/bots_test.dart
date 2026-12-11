@@ -22,6 +22,7 @@ import 'package:baocode/kernel/claude_code/claude_code_kernel.dart';
 import 'package:baocode/kernel/claude_code/claude_code_transport.dart';
 import 'package:baocode/kernel/claude_code/claude_sdk_tools.dart';
 import 'package:baocode/kernel/claude_code/mock_claude_code_transport.dart';
+import 'package:baocode/kernel/mock/mock_kernels.dart';
 import 'package:baocode/workspace/preference_store.dart';
 import 'package:baocode/images/image_tools.dart';
 import 'package:baocode/workspace/workspace.dart';
@@ -492,6 +493,23 @@ void main() {
       expect(fresh.isAppFolder('/bots/left-behind'), isTrue);
       named.complete('Leo 的 MacBook');
       await started;
+    });
+
+    test('a bot runs on the workspace preferred kernel', () async {
+      final preferred = Workspace(kernels: [MockKernels.pi, kernel]);
+      addTearDown(preferred.dispose);
+      final onPi = Bots(
+        workspace: preferred,
+        folders: MemoryBotFolders(),
+        store: MemoryPreferenceStore(),
+        computer: () async => 'Leo 的 MacBook',
+      );
+      addTearDown(onPi.dispose);
+      await onPi.start();
+
+      final bot = onPi.bots.single;
+      expect(preferred.agentSetup!(bot.folder)!.kernel, 'pi');
+      expect(onPi.threadFor(bot).kernel.id, 'pi');
     });
 
     test('a bot deleted: every session kept of it gone, its groups\' of '

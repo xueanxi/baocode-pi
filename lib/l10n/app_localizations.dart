@@ -10353,6 +10353,36 @@ abstract class AppLocalizations {
   /// **'Path'**
   String get claudePathSetting;
 
+  /// No description provided for @piPathSetting.
+  ///
+  /// In en, this message translates to:
+  /// **'Path'**
+  String get piPathSetting;
+
+  /// No description provided for @piPathSettingDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Empty: use the pi executable on PATH. A path: always that installation. Pi keeps its own models, login, skills, extensions and session history. (pi.path)'**
+  String get piPathSettingDescription;
+
+  /// No description provided for @piPathSettingHint.
+  ///
+  /// In en, this message translates to:
+  /// **'On PATH'**
+  String get piPathSettingHint;
+
+  /// No description provided for @claudeAuxiliarySetting.
+  ///
+  /// In en, this message translates to:
+  /// **'Auxiliary features'**
+  String get claudeAuxiliarySetting;
+
+  /// No description provided for @claudeAuxiliarySettingDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow Claude Code for automatic titles, commit messages and Composer Polish. Off by default; Pi chats do not need it. (claudeCode.auxiliary)'**
+  String get claudeAuxiliarySettingDescription;
+
   /// No description provided for @claudePathSettingDescription.
   ///
   /// In en, this message translates to:

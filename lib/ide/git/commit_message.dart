@@ -5,6 +5,7 @@
 
 import 'package:path/path.dart' as p;
 
+import '../../kernel/auxiliary_runtime.dart';
 import '../../kernel/claude_code/claude_haiku.dart';
 import '../../models/model_providers.dart';
 
@@ -55,8 +56,7 @@ class IdeCommitMessageException implements Exception {
   String toString() => message;
 }
 
-/// Claude Haiku through the `claude` CLI: one turn, no tools, no session
-/// kept.
+/// One auxiliary turn through the selected kernel, with no session kept.
 ///
 /// It runs where [location] is (the project's): on its host for a remote
 /// one.
@@ -69,7 +69,7 @@ Future<String> ideClaudeCommitMessage(
     // The auxiliary model; automatic, new sessions' default.
     final models = ModelProviders.current;
     final auxiliary = models.auxiliary(models.defaultModel);
-    final reply = await askClaudeHaiku(
+    final reply = await askAuxiliary(
       prompt.system,
       prompt.user,
       cancel: cancel,

@@ -934,6 +934,42 @@ class RemoteClient {
 
   Future<String?> claudeUsageOffBy() => _call(RemoteProtocol.claudeUsageOffBy);
 
+  // --- Pi --------------------------------------------------------------------
+
+  Future<RemoteProcess> piStart({
+    required String cwd,
+    required List<String> arguments,
+    required String extension,
+    String permissionMode = 'supervised',
+    Map<String, String> environment = const {},
+  }) async => _process(
+    _map(
+      await peer.request(RemoteProtocol.piStart, {
+        'cwd': cwd,
+        'arguments': arguments,
+        'extension': extension,
+        'permissionMode': permissionMode,
+        'environment': environment,
+        'login': true,
+      }),
+    ),
+  );
+
+  Future<List<Map<String, Object?>>> piProjects() async => [
+    for (final project in await _call<List>(RemoteProtocol.piProjects))
+      if (project is Map) project.cast<String, Object?>(),
+  ];
+
+  Future<List<Map<String, Object?>>> piRead(String path) async => [
+    for (final entry in await _call<List>(RemoteProtocol.piRead, {
+      'path': path,
+    }))
+      if (entry is Map) entry.cast<String, Object?>(),
+  ];
+
+  Future<void> piDelete(String id) =>
+      _call(RemoteProtocol.piDelete, {'id': id});
+
   // --- Antigravity ACP -------------------------------------------------------
 
   /// The version of Antigravity installed on the remote host, or null if none.

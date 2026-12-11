@@ -9,7 +9,8 @@ import 'remote_location.dart';
 
 /// The files of [host], where its agents run and read their
 /// customizations: through its server, on the connection already made.
-class RemoteCustomizationDisk implements CustomizationDisk {
+class RemoteCustomizationDisk
+    implements CustomizationDisk, PiCustomizationDisk {
   RemoteCustomizationDisk(this.host);
 
   final SshHost host;
@@ -21,6 +22,7 @@ class RemoteCustomizationDisk implements CustomizationDisk {
   Future<RemoteClient> get _client => host.ready;
 
   Future<String>? _configDir;
+  Future<String>? _piConfigDir;
 
   @override
   bool get isLocal => false;
@@ -60,6 +62,37 @@ class RemoteCustomizationDisk implements CustomizationDisk {
     }
     final home = client.hello?.home ?? '';
     return RemoteLocation.pathsFor(home).join(home, '.claude');
+  }
+
+  @override
+  Future<String> piConfigDir() async {
+    final found = _piConfigDir ??= _findPiConfigDir();
+    try {
+      return await found;
+    } on Object {
+      _piConfigDir = null;
+      rethrow;
+    }
+  }
+
+  Future<String> _findPiConfigDir() async {
+    final client = await _client;
+    try {
+      final output = client.hello?.platform.os == 'win'
+          ? await client.run('powershell', const [
+              '-NoProfile',
+              '-NonInteractive',
+              '-Command',
+              r'$env:PI_CODING_AGENT_DIR',
+            ])
+          : await client.run('printenv', const ['PI_CODING_AGENT_DIR']);
+      final dir = output.stdout.trim();
+      if (output.exitCode == 0 && dir.isNotEmpty) return dir;
+    } on RemoteException {
+      // No printenv there: the default.
+    }
+    final home = client.hello?.home ?? '';
+    return RemoteLocation.pathsFor(home).join(home, '.pi', 'agent');
   }
 
   @override

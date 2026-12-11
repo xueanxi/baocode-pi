@@ -17,6 +17,7 @@ import '../../models/launch_environment.dart';
 import '../../usage/usage_capture.dart';
 import '../../usage/usage_ledger.dart';
 import '../../usage/usage_record.dart';
+import 'claude_auxiliary_setting.dart';
 import 'claude_code_transport.dart' show ClaudeLaunch;
 import 'claude_core_setting.dart';
 import 'claude_haiku_stub.dart'
@@ -55,6 +56,11 @@ Future<String> askClaudeHaiku(
   ClaudeHaikuTools? tools,
   String? session,
 }) async {
+  if (!ClaudeAuxiliarySetting.enabled()) {
+    throw const ClaudeHaikuException(
+      'Claude Code auxiliary features are disabled (claudeCode.auxiliary).',
+    );
+  }
   final host = location == null ? null : RemoteLocation.hostOf(location);
   final providers = ModelProviders.current;
   final builtinAvailable = host != null

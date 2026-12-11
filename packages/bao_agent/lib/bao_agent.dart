@@ -9,7 +9,14 @@ library;
 export 'src/api/anthropic_client.dart' show AnthropicClient, ApiConfig;
 export 'src/api/model_catalog.dart' show ModelCatalog, ModelInfo;
 export 'src/api/model_client.dart'
-    show ApiError, ModelClient, ModelRequest, RetryInfo, requestHints;
+    show
+        ApiError,
+        ModelClient,
+        ModelRequest,
+        RetryInfo,
+        claudeIdentityVariable,
+        isClaudeSession,
+        requestHints;
 export 'src/cli/agent_cli.dart' show AgentCommandLine, runAgentCommandLine;
 export 'src/config/foreign_brief.dart' show ForeignBrief, foreignAgentBrief;
 export 'src/config/paths.dart' show AgentPaths;
@@ -19,6 +26,7 @@ export 'src/engine/isolate.dart' show AgentIsolate;
 export 'src/engine/session.dart' show EngineOptions, MissingCredentials;
 export 'src/engine/session_store.dart' show SessionStore, agentVersion;
 export 'src/prompts/system_prompt.dart' show defaultCoreSystemPrompt;
+export 'src/tools/diff.dart' show Hunk, diffLines;
 export 'src/tools/file_index.dart' show FileIndex;
 export 'src/util/processes.dart' show Shell, ShellKind;
 export 'src/util/cancel.dart' show CancelToken, Cancelled;

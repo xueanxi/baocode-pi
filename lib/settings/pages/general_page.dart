@@ -17,8 +17,10 @@ import '../../ide/ide_button.dart';
 import '../../ide/ide_input.dart';
 import '../../ide/ide_menu.dart';
 import '../../ide/ide_notifications.dart' show IdeSeverity;
+import '../../kernel/claude_code/claude_auxiliary_setting.dart';
 import '../../kernel/claude_code/claude_core_setting.dart';
 import '../../kernel/claude_code/claude_path_setting.dart';
+import '../../kernel/pi/pi_path_setting.dart';
 import '../../kernel/commit_attribution.dart';
 import '../../kernel/prompt_suggestions.dart';
 import '../../chat/auto_keep_changes_setting.dart';
@@ -548,6 +550,18 @@ class GeneralSettingsPage extends StatelessWidget {
                           path.isEmpty ? null : path,
                         ),
                       ),
+                      SettingsSwitchRow(
+                        label: l10n.claudeAuxiliarySetting,
+                        description: l10n.claudeAuxiliarySettingDescription,
+                        value: ClaudeAuxiliarySetting.parse(
+                          settings?[ClaudeAuxiliarySetting.settingKey],
+                          fallback: false,
+                        ),
+                        onChanged: (on) => _write(
+                          ClaudeAuxiliarySetting.settingKey,
+                          on ? true : null,
+                        ),
+                      ),
                     ],
                   ),
                 ],
@@ -703,6 +717,34 @@ class GeneralSettingsPage extends StatelessWidget {
               const SettingsCard(children: [_ShellCommandSetting()]),
             if (ContextMenu.supported)
               const SettingsCard(children: [_ContextMenuSetting()]),
+            if (!kIsWeb)
+              SettingsGroup(
+                title: 'Pi',
+                children: [
+                  SettingsCard(
+                    children: [
+                      SettingsRow(
+                        label: l10n.piPathSetting,
+                        description: l10n.piPathSettingDescription,
+                        trailing: SettingsTextField(
+                          value:
+                              PiPathSetting.parse(
+                                settings?[PiPathSetting.settingKey],
+                              ) ??
+                              '',
+                          hint: l10n.piPathSettingHint,
+                          semanticLabel: 'Pi ${l10n.piPathSetting}',
+                          width: 260,
+                          onSubmitted: (path) => _write(
+                            PiPathSetting.settingKey,
+                            path.trim().isEmpty ? null : path.trim(),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
           ],
         );
       },

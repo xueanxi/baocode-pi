@@ -337,6 +337,24 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('with no Claude Code to run (a Pi-only install) its limit '
+      'resets are not asked for as the page opens', (tester) async {
+    // BaoCode's own core: nothing of Claude Code's sign-in is asked
+    // anything, and no request goes out (docs/claude-hardcoding-audit.md,
+    // P2: quota and resets are not a Pi-only install's).
+    ClaudeCore.current = () => ClaudeCore.builtin;
+    final api = FakeClaudeResetsApi(claudeUsageWithResets());
+    final service = ClaudeResetsService(
+      api,
+      now: () => DateTime.utc(2026, 11, 11, 2),
+    );
+    await pump(tester, claudeResets: service);
+    await tester.pump();
+    expect(api.asked, 0);
+    expect(find.text('2 resets'), findsNothing);
+    expect(service.resets, isNull);
+  });
+
   testWidgets('on BaoCode\'s own core there is no built-in provider: '
       'neither listed nor offered as the default', (tester) async {
     ClaudeCore.current = () => ClaudeCore.builtin;

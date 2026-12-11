@@ -486,6 +486,7 @@ class KernelDescriptor {
     required this.description,
     required this.create,
     this.catalog,
+    this.localOnly = false,
   });
 
   final String id;
@@ -496,6 +497,10 @@ class KernelDescriptor {
 
   /// Its kept sessions, when it keeps any.
   final SessionCatalog? catalog;
+
+  /// Whether this kernel can only run on this machine. Such kernels are not
+  /// offered for SSH/WSL projects.
+  final bool localOnly;
 
   KernelOption get option => KernelOption(id, label, icon, description);
 }
@@ -525,7 +530,8 @@ mixin KernelEventSource {
 /// A [KernelChoiceSource] over a list the kernel keeps, for kernels that
 /// hold the choice themselves.
 class LocalChoice implements KernelChoiceSource {
-  LocalChoice(this.options, {this._selected, this.onChanged});
+  LocalChoice(this.options, {String? selected, this.onChanged})
+    : _selected = selected;
 
   @override
   List<KernelOption> options;

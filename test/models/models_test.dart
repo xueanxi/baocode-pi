@@ -1094,49 +1094,47 @@ void main() {
       expect(UpstreamUrls.models(codex), UpstreamUrls.modelsByBase(codex));
     });
 
-    test(
-      'the key goes as x-api-key to Anthropic, a bearer token elsewhere',
-      () {
-        expect(upstreamHeaders(at('https://api.anthropic.com'), 'k'), {
-          'user-agent': claudeCodeUserAgent,
-          'anthropic-version': '2023-06-01',
-          'x-api-key': 'k',
-        });
-        expect(upstreamHeaders(at('https://gw.example'), 'k'), {
-          'user-agent': claudeCodeUserAgent,
-          'anthropic-version': '2023-06-01',
-          'authorization': 'Bearer k',
-        });
-        expect(
-          upstreamHeaders(
-            at('https://gw.example').copyWith(auth: ProviderAuth.apiKey),
-            'k',
-          )['x-api-key'],
+    test('the key goes as x-api-key to Anthropic, a bearer token elsewhere, '
+        'and Claude Code\'s user agent only to Claude\'s own upstreams', () {
+      expect(upstreamHeaders(at('https://api.anthropic.com'), 'k'), {
+        'user-agent': claudeCodeUserAgent,
+        'anthropic-version': '2023-06-01',
+        'x-api-key': 'k',
+      });
+      expect(upstreamHeaders(at('https://gw.example'), 'k'), {
+        'user-agent': claudeCodeUserAgent,
+        'anthropic-version': '2023-06-01',
+        'authorization': 'Bearer k',
+      });
+      expect(
+        upstreamHeaders(
+          at('https://gw.example').copyWith(auth: ProviderAuth.apiKey),
           'k',
-        );
-        expect(
-          upstreamHeaders(
-            at('https://api.openai.com', ProviderProtocol.openaiChat),
-            'k',
+        )['x-api-key'],
+        'k',
+      );
+      expect(
+        upstreamHeaders(
+          at('https://api.openai.com', ProviderProtocol.openaiChat),
+          'k',
+        ),
+        {'user-agent': baoCodeUserAgent, 'authorization': 'Bearer k'},
+      );
+      expect(
+        upstreamHeaders(
+          at(
+            'https://generativelanguage.googleapis.com/v1beta',
+            ProviderProtocol.gemini,
           ),
-          {'user-agent': claudeCodeUserAgent, 'authorization': 'Bearer k'},
-        );
-        expect(
-          upstreamHeaders(
-            at(
-              'https://generativelanguage.googleapis.com/v1beta',
-              ProviderProtocol.gemini,
-            ),
-            'k',
-          ),
-          {'user-agent': claudeCodeUserAgent, 'x-goog-api-key': 'k'},
-        );
-        expect(upstreamHeaders(at('https://gw.example'), ''), {
-          'user-agent': claudeCodeUserAgent,
-          'anthropic-version': '2023-06-01',
-        });
-      },
-    );
+          'k',
+        ),
+        {'user-agent': baoCodeUserAgent, 'x-goog-api-key': 'k'},
+      );
+      expect(upstreamHeaders(at('https://gw.example'), ''), {
+        'user-agent': claudeCodeUserAgent,
+        'anthropic-version': '2023-06-01',
+      });
+    });
 
     test('the custom headers of each protocol, a variable standing for '
         'its value', () {
@@ -1353,6 +1351,8 @@ void main() {
         'CLAUDE_CODE_USE_FOUNDRY': '',
         'ANTHROPIC_SMALL_FAST_MODEL': '',
         'ANTHROPIC_CUSTOM_HEADERS': '',
+        // Claude's own upstream: its requests go as Claude Code's.
+        'BAOCODE_CLAUDE_IDENTITY': '1',
         'ANTHROPIC_BASE_URL': 'https://api.moonshot.ai/anthropic',
         'ANTHROPIC_AUTH_TOKEN': 'sk',
         'ANTHROPIC_API_KEY': '',

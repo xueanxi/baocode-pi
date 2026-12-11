@@ -174,7 +174,7 @@ Future<void> rewriteScript(ShowRun run, String root) async {
       '读限流、timeout 和 cors 这几个中间件，总结选项、错误和响应头各是怎么做的。',
     ),
     type: 'Explore',
-    model: 'claude-haiku-5-5',
+    model: 'deepseek-v4.1-flash',
     background: true,
   );
   final research = run.agent(
@@ -183,6 +183,7 @@ Future<void> rewriteScript(ShowRun run, String root) async {
       'Summarize the IETF RateLimit header draft: the fields, their syntax, and what to send with a 429.',
       '总结 IETF 的 RateLimit 响应头草案：有哪些字段、怎么写、429 时要带什么。',
     ),
+    model: 'gpt-6.1-sol',
     background: true,
   );
   final tests = run.agent(
@@ -191,6 +192,7 @@ Future<void> rewriteScript(ShowRun run, String root) async {
       'Read the rate limiter’s tests and how the other middleware tests fake time; list which cases change for a sliding window.',
       '读限流中间件的测试，看看其他中间件的测试怎么模拟时间，列出改成滑动窗口后哪些用例要改。',
     ),
+    model: 'gpt-6.1-sol',
     background: true,
   );
   final tsc = await run.background(

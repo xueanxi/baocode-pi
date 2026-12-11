@@ -6043,6 +6043,23 @@ class AppLocalizationsZh extends AppLocalizations {
   String get claudePathSetting => '路径';
 
   @override
+  String get piPathSetting => '路径';
+
+  @override
+  String get piPathSettingDescription =>
+      '留空则使用 PATH 中的 pi。填入路径则固定使用该安装。Pi 自行管理模型、登录、技能、扩展和会话历史。（pi.path）';
+
+  @override
+  String get piPathSettingHint => '使用 PATH';
+
+  @override
+  String get claudeAuxiliarySetting => '辅助功能';
+
+  @override
+  String get claudeAuxiliarySettingDescription =>
+      '允许 Claude Code 用于自动标题、提交信息和输入润色。默认关闭；Pi 对话不需要这些调用。（claudeCode.auxiliary）';
+
+  @override
   String get claudePathSettingDescription =>
       '留空则自动用本机最新版本的 Claude Code，没有时自动下载。填入路径则固定用那一份，比如你自己编译的版本。（claudeCode.path）';
 

@@ -39,6 +39,9 @@ class _MemoryStore implements CustomizationStore {
   String? get homeDir => null;
 
   @override
+  String Function()? get kernelId => null;
+
+  @override
   bool get supported => true;
 
   @override

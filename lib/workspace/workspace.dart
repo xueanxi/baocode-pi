@@ -16,6 +16,7 @@ import '../icons/emoji_sheet.dart';
 import '../icons/icon_library.dart';
 import '../icons/project_icon.dart';
 import '../kernel/agent_kernel.dart';
+import '../kernel/current_kernel.dart';
 import '../kernel/kernel_registry.dart';
 import '../kernel/kernel_types.dart';
 import '../l10n/l10n.dart';
@@ -342,6 +343,7 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
        _preferredKernel = (kernels ?? KernelRegistry.all).first,
        _store = preferences,
        _draftStore = drafts {
+    CurrentKernel.select(_preferredKernel.id);
     this.icons
       ..onRemoved = _forgetIconImage
       ..addListener(notifyListeners);
@@ -1517,6 +1519,16 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
 
   /// The kernel a new agent starts with: the last one picked.
   KernelDescriptor get preferredKernel => _preferredKernel;
+
+  /// Kernels that can run in [cwd]. Pi is local-only, so SSH/WSL projects
+  /// keep offering the remote-capable kernels.
+  List<KernelDescriptor> kernelsFor(String cwd) => RemoteLocation.isRemote(cwd)
+      ? [
+          for (final kernel in kernels)
+            if (!kernel.localOnly) kernel,
+        ]
+      : kernels;
+
   KernelDescriptor _preferredKernel;
 
   /// The mode, model, context and effort a new agent starts with in [cwd]:
@@ -3218,10 +3230,19 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
           if ((key, value) case (final String key, final String value))
             key: value,
     };
-    if (kernels.where((k) => k.id == kept['kernel']).firstOrNull
+    final migrateClaudeDefault =
+        kept['kernel'] == KernelRegistry.claudeCode.id &&
+        kept['piDefaultMigrated'] != true &&
+        kernels.any((kernel) => kernel.id == KernelRegistry.pi.id);
+    if (migrateClaudeDefault) {
+      _preferredKernel = kernels.firstWhere(
+        (kernel) => kernel.id == KernelRegistry.pi.id,
+      );
+    } else if (kernels.where((k) => k.id == kept['kernel']).firstOrNull
         case final kernel?) {
       _preferredKernel = kernel;
     }
+    CurrentKernel.select(_preferredKernel.id);
     // The file manager was kept as `finder` before it was `folder`.
     final editor = kept['editor'] == 'finder'
         ? Editor.folder.name
@@ -3428,6 +3449,7 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
   Future<void> _writePreferences() async {
     await _store?.write({
       'kernel': _preferredKernel.id,
+      'piDefaultMigrated': true,
       'editor': _preferredEditor.name,
       'layout': _layout.name,
       if (_paneTabs) 'paneTabs': true,
@@ -3668,6 +3690,7 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
       // Picked for this agent: the next new one starts with it too.
       if (before.kernel != snapshot.kernel) {
         _preferredKernel = thread.kernel;
+        CurrentKernel.select(_preferredKernel.id);
         changed = true;
       }
       void remember(KernelChoiceKind kind, String? was, String? now) {
@@ -4114,12 +4137,15 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
 
   /// A new, empty agent in [project], listed here but not shown.
   AgentThread _newThread(Project project) {
+    final available = kernelsFor(project.path);
     final kernel =
         switch (agentSetup?.call(project.path)?.kernel) {
-          final id? => kernels.where((k) => k.id == id).firstOrNull,
+          final id? => available.where((k) => k.id == id).firstOrNull,
           null => null,
         } ??
-        _preferredKernel;
+        (available.any((kernel) => kernel.id == _preferredKernel.id)
+            ? _preferredKernel
+            : available.first);
     final settings = _setUp(project.path, {
       ..._preferredSettingsFor(project.path),
       // Settings → Models' pick, if any, over the last one.
@@ -4132,7 +4158,7 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
       updatedAt: DateTime.now(),
       open: () => ChatSession(
         kernel: kernel,
-        kernels: kernels,
+        kernels: available,
         kernelContext: KernelContext(
           cwd: cwd,
           settings: settings,

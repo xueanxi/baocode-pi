@@ -4,6 +4,8 @@
 // or a project's (under `<project>/.claude/`). See customization_store.dart
 // for where each is read from.
 
+import 'package:path/path.dart' as p;
+
 /// The kinds the page has a chip for, in its order.
 enum CustomizationKind {
   plugins,
@@ -40,6 +42,32 @@ enum CustomizationKind {
     _ => '',
   };
 }
+
+/// The id of the Pi kernel: the one kernel whose customizations are not
+/// all of Claude Code's kinds. See [kernelHasKind].
+const piKernelId = 'pi';
+
+/// Whether [kind] is one [kernelId] has at all: Pi has skills, prompts (what
+/// it calls its commands), rules and MCP servers, and neither Claude Code's
+/// subagents, hooks or plugins nor its auto memory. Every other kernel is
+/// Claude Code's here, and has them all.
+bool kernelHasKind(String kernelId, CustomizationKind kind) =>
+    kernelId != piKernelId ||
+    switch (kind) {
+      CustomizationKind.skills ||
+      CustomizationKind.commands ||
+      CustomizationKind.rules ||
+      CustomizationKind.mcps => true,
+      CustomizationKind.plugins ||
+      CustomizationKind.subagents ||
+      CustomizationKind.hooks ||
+      CustomizationKind.memory => false,
+    };
+
+/// The file a project keeps its MCP servers in, as [kernelId] keeps them:
+/// Pi's under the project's `.pi/`, Claude Code's at the project's root.
+String projectMcpFileName(String kernelId, p.Context paths) =>
+    kernelId == piKernelId ? paths.join('.pi', 'mcp.json') : '.mcp.json';
 
 /// Whose a customization is: the user's (every project's), synced to the
 /// user from claude.ai, a project's (shared, in its repository), the

@@ -90,50 +90,9 @@ final KernelDescriptor showClaudeCode = KernelDescriptor(
   catalog: const ClaudeCatalog(),
 );
 
-/// The models the showcase's Claude Code offers.
-const showModels = [
-  {
-    'value': 'default',
-    'resolvedModel': 'claude-opus-5-5',
-    'displayName': 'Default',
-    'description': 'Opus 5.5 · Best for everyday, complex tasks',
-    'supportsEffort': true,
-    'supportedEffortLevels': ['low', 'medium', 'high', 'xhigh', 'max'],
-    'supportsAutoMode': true,
-  },
-  {
-    'value': 'fable',
-    'resolvedModel': 'claude-fable-5-2',
-    'displayName': 'Fable',
-    'description': 'Fable 5.2 · Most capable for your hardest work',
-    'supportsEffort': true,
-    'supportedEffortLevels': ['low', 'medium', 'high', 'xhigh', 'max'],
-    'supportsAutoMode': true,
-  },
-  {
-    'value': 'opus',
-    'resolvedModel': 'claude-opus-5-5',
-    'displayName': 'Opus',
-    'description': 'Opus 5.5 · Best for everyday, complex tasks',
-    'supportsEffort': true,
-    'supportedEffortLevels': ['low', 'medium', 'high', 'xhigh', 'max'],
-    'supportsAutoMode': true,
-  },
-  {
-    'value': 'sonnet',
-    'resolvedModel': 'claude-sonnet-5-5',
-    'displayName': 'Sonnet',
-    'description': 'Sonnet 5.5 · Efficient for routine tasks',
-    'supportsEffort': true,
-    'supportedEffortLevels': ['low', 'medium', 'high'],
-  },
-  {
-    'value': 'haiku',
-    'resolvedModel': 'claude-haiku-5-5',
-    'displayName': 'Haiku',
-    'description': 'Haiku 5.5 · Fastest for quick answers',
-  },
-];
+/// The models the showcase's Claude Code offers: the same neutral sample
+/// as the app's mock transport, rather than a second vendor-specific table.
+const showModels = MockClaudeCodeTransport.models;
 
 /// Answers each message with its [ShowScripts] script; the control
 /// requests as [MockClaudeCodeTransport] does, but for the models.
@@ -282,7 +241,7 @@ class ShowTransport implements ClaudeCodeTransport {
       'type': 'system',
       'subtype': 'init',
       'cwd': _launch.cwd,
-      'model': 'claude-opus-5-5',
+      'model': 'gpt-6.1-sol',
       'effort': 'high',
       'permissionMode': _launch.permissionMode ?? 'default',
     });
@@ -326,7 +285,7 @@ class ShowTransport implements ClaudeCodeTransport {
         'output_tokens': 2480,
       },
       'modelUsage': {
-        'claude-opus-5-5': {'contextWindow': 1000000},
+        'gpt-6.1-sol': {'contextWindow': 1000000},
       },
     });
   }
@@ -385,7 +344,7 @@ class ShowRun {
     String id,
     List<Object?> content, {
     String? parent,
-    String model = 'claude-opus-5-5',
+    String model = 'gpt-6.1-sol',
   }) => {
     'type': 'assistant',
     'message': {
@@ -508,7 +467,7 @@ class ShowRun {
     String name,
     Map<String, Object?> input, {
     String? parent,
-    String model = 'claude-opus-5-5',
+    String model = 'gpt-6.1-sol',
   }) {
     final id = 'toolu_${_key}_${++_tools}';
     _emit(
@@ -687,7 +646,7 @@ class ShowRun {
     String prompt, {
     String type = 'general-purpose',
     bool background = false,
-    String model = 'claude-sonnet-5-5',
+    String model = 'deepseek-v4.1-flash',
   }) {
     final id = call('Agent', {
       'description': description,

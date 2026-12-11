@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../customize/customization_store.dart';
 import '../../customize/customizations.dart';
 import '../../customize/customize_view.dart';
+import '../../kernel/current_kernel.dart';
 import '../../workspace/workspace.dart';
 
 /// Claude Code's customizations, as a settings page: skills, subagents,
@@ -33,6 +34,7 @@ class CustomizeSettingsPage extends StatelessWidget {
       showTitleBar: false,
       kind: CustomizationKind.skills,
       onClose: () {},
+      kernelId: CurrentKernel.id,
     );
   }
 }

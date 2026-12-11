@@ -59,16 +59,20 @@ import 'icons/emoji_sheet.dart';
 import 'icons/icon_library.dart';
 import 'icons/icon_storage.dart';
 import 'icons/site_icons.dart';
+import 'kernel/claude_code/claude_auxiliary_setting.dart';
 import 'kernel/claude_code/claude_code_kernel.dart';
 import 'kernel/claude_code/claude_core_setting.dart';
 import 'kernel/claude_code/claude_onboarding.dart';
 import 'kernel/claude_code/claude_path_setting.dart';
 import 'kernel/claude_code/forked_runs.dart';
 import 'kernel/claude_code/process_transport.dart';
+import 'kernel/pi/pi_path_setting.dart';
+import 'kernel/pi/pi_process_transport.dart';
 import 'kernel/claude_code/turn_stats_stub.dart'
     if (dart.library.io) 'kernel/claude_code/turn_stats_io.dart'
     show turnStatsIn;
 import 'kernel/commit_attribution.dart';
+import 'kernel/current_kernel.dart';
 import 'kernel/extension_switches.dart';
 import 'kernel/prompt_suggestions.dart';
 import 'workspace/session_tools.dart';
@@ -102,6 +106,7 @@ import 'platform/event_log.dart';
 import 'platform/open_requests.dart';
 import 'platform/shell_command.dart';
 import 'remote/project_host.dart';
+import 'remote/remote_pi.dart';
 import 'remote/remote_claude.dart';
 import 'remote/remote_location.dart';
 import 'remote/remote_skills.dart';
@@ -229,7 +234,15 @@ Future<void> main(List<String> arguments) async {
   // Emoji as pictures: fetched into the cache the first run, in the
   // background, through the proxy.
   EmojiSheet.start(EmojiSheetStore.cache());
-  await prepareClaudeOnboarding();
+  // Pi-only installs must not create Claude Code state. Users that enable
+  // Claude auxiliary features still get the usual onboarding state.
+  if (files == null ||
+      ClaudeAuxiliarySetting.parse(
+        files.settings[ClaudeAuxiliarySetting.settingKey],
+        fallback: false,
+      )) {
+    await prepareClaudeOnboarding();
+  }
   final locale = AppLocale(storage: files?.argv);
   // The agents to go on once the usage limit resets, kept beside
   // state.json: one due while the app was closed goes on as it opens.
@@ -282,9 +295,9 @@ Future<void> main(List<String> arguments) async {
       .firstOrNull
       ?.project
       .name;
-  // Claude Code's skills, agents, commands, rules, servers, hooks and
-  // plugins: the Customize view beside the chat, and Settings → Customize.
-  final customizations = CustomizationStore();
+  // The selected kernel's skills, prompts, rules, servers and extensions:
+  // the Customize view beside the chat, and Settings → Customize.
+  final customizations = CustomizationStore(kernelId: () => CurrentKernel.id);
   // The phones paired with this computer (Settings → Mobile): listening
   // for them, if they are allowed to connect.
   // The user's bots: agents that chat as a person does, with the phones.
@@ -615,6 +628,12 @@ void followSettingsFiles(SettingsFiles files) {
   // agent starts.
   ClaudePathSetting.current = () =>
       ClaudePathSetting.parse(files.settings[ClaudePathSetting.settingKey]);
+  ClaudeAuxiliarySetting.enabled = () => ClaudeAuxiliarySetting.parse(
+    files.settings[ClaudeAuxiliarySetting.settingKey],
+    fallback: false,
+  );
+  PiPathSetting.current = () =>
+      PiPathSetting.parse(files.settings[PiPathSetting.settingKey]);
   // Settings → SSH Servers: whether local user-level skills are projected to
   // remote kernels on SSH/WSL hosts.
   RemoteSkillsSetting.current = () => RemoteSkillsSetting.enabled(
@@ -1000,7 +1019,9 @@ class _BaoCodeAppState extends State<BaoCodeApp>
       await _workspace.keepQueued();
       await Future.wait([
         stopClaudeProcesses(),
+        stopPiProcesses(),
         RemoteClaudeTransport.stopAll(),
+        RemotePiTransport.stopAll(),
         stopModelProxy(),
         stopLspProcesses(),
         ?widget.themeExtensions?.dispose(),

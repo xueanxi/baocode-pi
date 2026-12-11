@@ -3,10 +3,10 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 /// Skills, MCP servers and MCP tools the user switched off in Settings →
-/// Customize: the `claudeCode.disabledSkills`, `claudeCode.disabledMcpServers`
-/// and `claudeCode.disabledMcpTools` settings. All on while unset. Given the
-/// agent as flag settings (permission rules and `skillOverrides`), at start
-/// and again as they change, so a running session follows at once.
+/// Customize. The historical `claudeCode.*` keys are shared by Claude Code
+/// and Pi so one switch list applies to both kernels. All on while unset.
+/// Given the agent as flag settings (Claude Code) or projected into the
+/// permission extension (Pi), at start and again as they change.
 @immutable
 class ExtensionSwitches {
   const ExtensionSwitches({

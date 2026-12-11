@@ -216,17 +216,22 @@ void main() {
     late ModelProviders providers;
     late List<FakeLoginWindow> windows;
 
-    ChannelAccount accountOf(ChannelAccountSite on) => ChannelAccount(
+    ChannelAccount accountOf(
+      ChannelAccountSite on, {
+      List<RemoteModel> models = const [
+        RemoteModel('claude-haiku-4-5'),
+        RemoteModel('claude-sonnet-4-5'),
+        RemoteModel('gpt-image-1'),
+      ],
+    }) => ChannelAccount(
       site: on,
       channelName: 'Example',
       store: store,
       send: site.send,
       listModels: (provider, key) async {
         expect(key, startsWith('sk-'));
-        return const [
-          RemoteModel('claude-haiku-4-5'),
-          RemoteModel('claude-sonnet-4-5'),
-          RemoteModel('gpt-image-1'),
+        return [
+          for (final model in models) RemoteModel(model.id, label: model.label),
         ];
       },
       providers: () => providers,
@@ -304,6 +309,25 @@ void main() {
       await signingIn;
       expect(account.inUse!.id, '8');
       expect(account.inUse!.name, ChannelAccount.keyName);
+    });
+
+    test('new conversations prefer a non-Claude model when offered', () async {
+      final account = accountOf(
+        _newApi,
+        models: const [
+          RemoteModel('claude-sonnet-4-5'),
+          RemoteModel('deepseek-v4'),
+          RemoteModel('gpt-image-1'),
+        ],
+      );
+      await account.load();
+      final signingIn = account.signIn(title: 'Example');
+      await pumpEventQueue();
+      windows.single.cookieJar = {'new_api_refresh': 'r0'};
+      expect(await signingIn, isTrue);
+
+      expect(account.defaultModel, 'deepseek-v4');
+      expect(providers.defaultModel, '@channel/deepseek-v4');
     });
 
     test('another key put to use, and new conversations\' model', () async {

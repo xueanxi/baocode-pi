@@ -1699,12 +1699,12 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     expect(picker('Auto · High'), findsOneWidget);
 
-    // One row a model, without its description: Opus's 1M variant is in
+    // One row a model, without its description: Sol's 1M variant is in
     // its settings.
     await tester.tap(picker('Auto · High'));
     await settle();
-    expect(find.text('Opus 5.5'), findsOneWidget);
-    expect(find.text('Opus 5.5 (1M context)'), findsNothing);
+    expect(find.text('GPT-6.1 Sol'), findsOneWidget);
+    expect(find.text('GPT-6.1 Sol (1M context)'), findsNothing);
     expect(find.text('Most capable'), findsNothing);
     expect(find.text('Effort'), findsNothing);
 
@@ -1712,26 +1712,27 @@ void main() {
     final mouse = await tester.createGesture(kind: ui.PointerDeviceKind.mouse);
     await mouse.addPointer(location: Offset.zero);
     addTearDown(mouse.removePointer);
-    await mouse.moveTo(tester.getCenter(find.text('Opus 5.5')));
+    await mouse.moveTo(tester.getCenter(find.text('GPT-6.1 Sol')));
     await tester.pump();
     expect(find.text('Context'), findsOneWidget);
     expect(find.text('Effort'), findsOneWidget);
     expect(find.text('Max'), findsOneWidget);
-    final opus = tester.getRect(find.text('Opus 5.5'));
+    final sol = tester.getRect(find.text('GPT-6.1 Sol'));
     final settings = tester.getRect(find.text('Context'));
-    expect(settings.left, greaterThan(opus.right));
+    expect(settings.left, greaterThan(sol.right));
 
     // Picking one picks the model with it.
     await tester.tap(find.text('1M'));
     await settle();
     expect(find.text('Context'), findsNothing);
-    expect(picker('Opus 5.5 · 1M · High'), findsOneWidget);
+    expect(picker('GPT-6.1 Sol · 1M · High'), findsOneWidget);
     expect(session.context?.window, 1000000);
 
-    // By keys: down to Sonnet, → into its settings (at the context in
+    // By keys: down to DeepSeek, → into its settings (at the context in
     // effect, 1M), down to its lowest effort. Near its start: the test font makes it long, its end scrolled away.
     await tester.tapAt(
-      tester.getTopLeft(picker('Opus 5.5 · 1M · High')) + const Offset(20, 11),
+      tester.getTopLeft(picker('GPT-6.1 Sol · 1M · High')) +
+          const Offset(20, 11),
     );
     await settle();
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
@@ -1743,7 +1744,7 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await settle();
     // Its own window is 200K: no more to pick, nor to show.
-    expect(picker('Sonnet 5 · Low'), findsOneWidget);
+    expect(picker('DeepSeek V4.1 Flash · Low'), findsOneWidget);
     expect(session.context?.window, 200000);
   });
 
@@ -1759,7 +1760,7 @@ void main() {
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    final before = tester.getRect(find.text('Opus 5.5'));
+    final before = tester.getRect(find.text('GPT-6.1 Sol'));
 
     final mouse = await tester.createGesture(kind: ui.PointerDeviceKind.mouse);
     await mouse.addPointer(location: Offset.zero);
@@ -1767,7 +1768,7 @@ void main() {
     await mouse.moveTo(before.center);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(tester.getRect(find.text('Opus 5.5')), before);
+    expect(tester.getRect(find.text('GPT-6.1 Sol')), before);
     final settings = tester.getRect(find.text('Context'));
     expect(settings.right, lessThan(before.left));
     // Near the window's bottom, slid up to stay inside it, still beside
@@ -1781,7 +1782,7 @@ void main() {
     await tester.tap(find.text('Low'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(picker('Opus 5.5 · Low'), findsOneWidget);
+    expect(picker('GPT-6.1 Sol · Low'), findsOneWidget);
   });
 
   testWidgets('one settings menu moves between models: crossing a model on '
@@ -1805,37 +1806,37 @@ void main() {
     await mouse.addPointer(location: Offset.zero);
     addTearDown(mouse.removePointer);
 
-    final opus = row('Opus 5.5');
-    await mouse.moveTo(opus.centerLeft + const Offset(30, 0));
+    final sol = row('GPT-6.1 Sol');
+    await mouse.moveTo(sol.centerLeft + const Offset(30, 0));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('Max'), findsOneWidget);
 
-    // Down and across towards it, over Sonnet: still Opus's.
-    final sonnet = row('Sonnet 5');
-    await mouse.moveTo(Offset(sonnet.right - 6, sonnet.center.dy));
+    // Down and across towards it, over DeepSeek: still Sol's.
+    final deepseek = row('DeepSeek V4.1 Flash');
+    await mouse.moveTo(Offset(deepseek.right - 6, deepseek.center.dy));
     await tester.pump();
     expect(find.text('Max'), findsOneWidget);
-    // Resting on Sonnet: its settings (no Max), in the same menu.
+    // Resting on DeepSeek: its settings (no Max), in the same menu.
     await tester.pump(const Duration(milliseconds: 350));
     expect(find.text('Max'), findsNothing);
     expect(find.text('Effort'), findsOneWidget);
 
-    // Straight up to Opus: switches at once, without a second menu fading.
-    await mouse.moveTo(opus.center);
+    // Straight up to Sol: switches at once, without a second menu fading.
+    await mouse.moveTo(sol.center);
     await tester.pump();
     expect(find.text('Max'), findsOneWidget);
     expect(find.text('Effort'), findsOneWidget);
 
-    // Straight down: Sonnet's at once, and highlighted at once.
-    await mouse.moveTo(sonnet.center);
+    // Straight down: DeepSeek's at once, and highlighted at once.
+    await mouse.moveTo(deepseek.center);
     await tester.pump();
     expect(find.text('Max'), findsNothing);
     expect(find.text('Effort'), findsOneWidget);
     final highlighted = tester
         .widgetList<Container>(
           find.ancestor(
-            of: find.text('Sonnet 5'),
+            of: find.text('DeepSeek V4.1 Flash'),
             matching: find.byType(Container),
           ),
         )

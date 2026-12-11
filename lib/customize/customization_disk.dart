@@ -4,6 +4,11 @@ import 'customization_disk_stub.dart'
     if (dart.library.io) 'customization_disk_io.dart'
     as platform;
 
+/// A disk that also knows where Pi keeps its agent configuration.
+abstract interface class PiCustomizationDisk {
+  Future<String> piConfigDir();
+}
+
 /// The files Claude Code's customizations are kept in: this machine's, or
 /// those of a remote host, where its agents run.
 abstract interface class CustomizationDisk {

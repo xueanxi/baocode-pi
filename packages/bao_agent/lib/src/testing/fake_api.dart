@@ -66,13 +66,10 @@ class FakeApi {
   /// What to do with the next requests, before answering them.
   final List<Trouble> troubles = [];
 
-  /// The models `GET /v1/models` lists.
+  /// The models `GET /v1/models` lists: a neutral sample, as a test's own
+  /// provider would offer, rather than one vendor's newest.
   List<Map<String, Object?>> models = [
-    {
-      'id': 'claude-opus-5-5',
-      'display_name': 'Claude Opus 5.5',
-      'type': 'model',
-    },
+    {'id': 'pi-default', 'display_name': 'Pi Default', 'type': 'model'},
   ];
 
   int _messages = 0;

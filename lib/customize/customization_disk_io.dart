@@ -9,7 +9,7 @@ import 'customization_disk.dart';
 CustomizationDisk? localCustomizationDisk() => const _LocalDisk();
 
 /// This machine's files.
-class _LocalDisk implements CustomizationDisk {
+class _LocalDisk implements CustomizationDisk, PiCustomizationDisk {
   const _LocalDisk();
 
   @override
@@ -20,6 +20,20 @@ class _LocalDisk implements CustomizationDisk {
 
   @override
   Future<String> configDir() => ClaudeEnvironment.configDir();
+
+  @override
+  Future<String> piConfigDir() async {
+    final environment = await ClaudeEnvironment.of();
+    final configured = environment['PI_CODING_AGENT_DIR'];
+    if (configured != null && configured.trim().isNotEmpty) {
+      return configured.trim();
+    }
+    final home = await homeDir();
+    if (home == null) {
+      throw StateError('No home directory for Pi configuration');
+    }
+    return p.join(home, '.pi', 'agent');
+  }
 
   @override
   Future<String?> homeDir() async => homeDirectory;

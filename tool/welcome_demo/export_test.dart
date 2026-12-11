@@ -42,7 +42,7 @@ void main() {
         }
         lines.add([
           now().difference(start).inMilliseconds,
-          {...message}..remove('session_id'),
+          ({...message}..remove('session_id')),
         ]);
         if (message['type'] == 'result') ended = true;
       });
