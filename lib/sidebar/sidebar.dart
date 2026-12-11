@@ -947,6 +947,31 @@ class _SidebarState extends State<Sidebar>
     widget.onOpened?.call();
   }
 
+  /// The sidebar's project order with custom icons first among the unpinned
+  /// projects, keeping the existing order within each part. Pinned projects
+  /// stay on top in the order the user gave them.
+  List<Project> _projectsWithIconsFirst(List<Project> projects) {
+    final pinned = projects.where(_workspace.isPinnedProject).toList();
+    final rest = projects.where(
+      (project) => !_workspace.isPinnedProject(project),
+    );
+    return [
+      ...pinned,
+      for (final project in rest)
+        if (_workspace.iconOf(project) != null) project,
+      for (final project in rest)
+        if (_workspace.iconOf(project) == null) project,
+    ];
+  }
+
+  /// Pinned projects, iconed projects, then the rest: the bands the sidebar
+  /// keeps together when they are dragged.
+  int _projectBand(Project project) => _workspace.isPinnedProject(project)
+      ? 0
+      : _workspace.iconOf(project) != null
+      ? 1
+      : 2;
+
   List<_Group> _groups() {
     final l10n = context.l10n;
     final threads = [
@@ -1004,7 +1029,9 @@ class _SidebarState extends State<Sidebar>
             (byProject[thread.project] ??= []).add(thread);
           }
           return [
-            for (final project in _workspace.sidebarProjectsHere)
+            for (final project in _projectsWithIconsFirst(
+              _workspace.sidebarProjectsHere,
+            ))
               _Group(
                 Workspace.projectGroup(project.path),
                 // Every host's together: a remote one's says where it is.
@@ -2509,11 +2536,16 @@ class _SidebarState extends State<Sidebar>
         break;
       }
     }
-    // Pinned ones stay on top: the dragged one moves among its kind.
-    final pinned = projects.where(_workspace.isPinnedProject).length;
-    at = _workspace.isPinnedProject(_draggedProject!)
-        ? at.clamp(0, pinned)
-        : at.clamp(pinned, projects.length);
+    // Pinned ones stay on top, and custom icons stay above the other
+    // projects: the dragged one moves among its own kind.
+    final band = _projectBand(_draggedProject!);
+    final start = projects
+        .takeWhile((project) => _projectBand(project) < band)
+        .length;
+    final end = projects
+        .takeWhile((project) => _projectBand(project) <= band)
+        .length;
+    at = at.clamp(start, end);
     final from = projects.indexOf(_draggedProject!);
     final spot = at == from || at == from + 1 ? null : at;
     if (spot != _projectSpot) setState(() => _projectSpot = spot);
@@ -2525,7 +2557,19 @@ class _SidebarState extends State<Sidebar>
     final (project, at) = (_draggedProject, _projectSpot);
     setState(() => _draggedProject = _projectSpot = null);
     if (project == null || at == null) return;
-    _workspace.moveProject(project, before: projects.elementAtOrNull(at));
+    // The displayed order groups icons together, but the workspace's order
+    // may interleave them. Insert after the displayed predecessor in the
+    // workspace order so a drop inside either group keeps its place.
+    final target = projects.elementAtOrNull(at);
+    Project? before;
+    if (target != null && _projectBand(target) == _projectBand(project)) {
+      before = target;
+    } else if (at > 0) {
+      final stored = _workspace.sidebarProjects;
+      final predecessor = stored.indexOf(projects[at - 1]);
+      before = stored.elementAtOrNull(predecessor + 1);
+    }
+    _workspace.moveProject(project, before: before);
   }
 
   // --- Dragging agents within the list ---------------------------------------

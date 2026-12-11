@@ -11,6 +11,7 @@ import 'package:baocode/kernel/agent_kernel.dart';
 import 'package:baocode/kernel/claude_code/claude_code_kernel.dart';
 import 'package:baocode/kernel/claude_code/mock_claude_code_transport.dart';
 import 'package:baocode/kernel/kernel_types.dart';
+import 'package:baocode/icons/project_icon.dart';
 import 'package:baocode/ide/ide_hover.dart';
 import 'package:baocode/ide/ide_commands.dart' show ideUsesMacKeys;
 import 'package:baocode/ide/ide_list.dart';
@@ -1784,6 +1785,78 @@ void main() {
     await pickFromMenu(tester, 'b', 'Unpin');
     expect(order(), ['a', 'b', 'c']);
     expect(pin, findsOneWidget);
+  });
+
+  testWidgets('projects with custom icons come first without reordering '
+      'the others', (tester) async {
+    final catalog = KeptCatalog([
+      kept('a1', '/tmp/a', 30),
+      kept('b1', '/tmp/b', 10),
+      kept('c1', '/tmp/c', 20),
+    ]);
+    final workspace = await pumpKept(tester, catalog);
+    List<String> order() =>
+        ['a', 'b', 'c']
+          ..sort((a, b) => top(tester, a).compareTo(top(tester, b)));
+    Project project(String name) =>
+        workspace.projects.singleWhere((project) => project.name == name);
+
+    expect(order(), ['b', 'c', 'a']);
+    workspace
+      ..setIcon(project('c'), const EmojiIcon('🚀'))
+      ..setIcon(project('a'), const EmojiIcon('📌'));
+    await tester.pump();
+    // The shared project order still drives defaults such as a new chat's
+    // folder; icon-first is only how the sidebar displays it.
+    expect(workspace.sidebarProjectsHere.map((project) => project.name), [
+      'b',
+      'c',
+      'a',
+    ]);
+    expect(order(), ['c', 'a', 'b']);
+    expect(top(tester, 'c'), lessThan(top(tester, 'a')));
+    expect(top(tester, 'a'), lessThan(top(tester, 'b')));
+
+    // A project without an icon cannot be dragged into the iconed group.
+    await mouseDrag(
+      tester,
+      tester.getCenter(inSidebar(find.text('b'))),
+      () => tester.getTopLeft(inSidebar(find.text('c'))) + const Offset(20, 2),
+    );
+    expect(order(), ['c', 'a', 'b']);
+
+    // Iconed projects can be reordered among themselves even though the
+    // workspace's own order interleaves them with plain projects.
+    await mouseDrag(
+      tester,
+      tester.getCenter(inSidebar(find.text('c'))),
+      () => tester.getTopLeft(inSidebar(find.text('b'))) + const Offset(20, 2),
+    );
+    expect(order(), ['a', 'c', 'b']);
+    await mouseDrag(
+      tester,
+      tester.getCenter(inSidebar(find.text('c'))),
+      () => tester.getTopLeft(inSidebar(find.text('a'))) + const Offset(20, 2),
+    );
+    expect(order(), ['c', 'a', 'b']);
+
+    // Removing an icon returns the project to its place among the others.
+    workspace.setIcon(project('c'), null);
+    await tester.pump();
+    expect(order(), ['a', 'b', 'c']);
+
+    // The same stable grouping applies to a manually ordered list.
+    workspace.setIcon(project('a'), null);
+    await tester.pump();
+    workspace.moveProject(project('a'), before: project('b'));
+    await tester.pump();
+    workspace.moveProject(project('c'), before: project('a'));
+    await tester.pump();
+    expect(workspace.projectSort, ProjectSort.manual);
+    expect(order(), ['c', 'a', 'b']);
+    workspace.setIcon(project('a'), const EmojiIcon('📌'));
+    await tester.pump();
+    expect(order(), ['a', 'c', 'b']);
   });
 
   testWidgets('projects follow their latest agent until dragged; the '
