@@ -1,15 +1,21 @@
 # BaoCode
 
-> **About this repository.** This GitHub repository is not a GitHub fork of the upstream repository; it independently publishes a fork of [baocode-dev/baocode](https://github.com/baocode-dev/baocode) with Pi coding-agent compatibility. It is maintained independently and is not affiliated with or endorsed by the upstream project. See [Pi support](docs/pi.md).
+> **About this repository.** This GitHub repository is not a GitHub fork of the upstream repository; it independently publishes a fork of [baocode-dev/baocode](https://github.com/baocode-dev/baocode). **This fork is primarily adapted for [Pi](https://pi.dev)**, adding deep integration with the Pi coding-agent runtime. It is maintained independently and is not affiliated with or endorsed by the upstream project. See [Pi support](docs/pi.md).
 <a href="https://trendshift.io/repositories/289180?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-289180" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/289180/daily?language=Dart" alt="baocode-dev%2Fbaocode | Trendshift" width="250" height="55"/></a>
 
 **English** · [简体中文](README_CN.md) · [日本語](README_JA.md) · [Français](README_FR.md) · [Español](README_ES.md)
 
-**The open-source control plane for Antigravity & [Claude Code](https://github.com/anthropics/claude-code). Built for the ultimate experience.**
+**The open-source control plane for [Pi](https://pi.dev), Antigravity & [Claude Code](https://github.com/anthropics/claude-code). This fork is primarily adapted for Pi.**
 
 Beyond a detail-rich 360 FPS interface: remote control across your machines, handoff from your phone, deep Windows tuning, 10× faster browser control, a full code editor, any custom API, usage insights, conversation orchestration and Bots.
 
-[Website](https://baocode.dev) · [Download](https://baocode.dev/download) · [Changelog](https://baocode.dev/changelog)
+## Pi-first adaptation
+
+The main work in this fork is deep Pi integration. BaoCode can run an existing Pi installation locally or on an SSH host and uses Pi for native sessions, model and thinking-level selection, streaming responses, tool permissions, skills, extensions, and MCP. The integration also adds Pi-aware change review with Keep/Undo, background task management, remote sessions, and auxiliary features such as commit messages, titles, and text polish.
+
+Start with the [Pi support guide](docs/pi.md) for installation, configuration, supported capabilities, and current limitations.
+
+[Upstream website](https://baocode.dev) · [Upstream downloads](https://baocode.dev/download) · [Upstream changelog](https://baocode.dev/changelog)
 
 ![BaoCode in Agent mode: agents on several machines, a conversation at work and its usage](https://baocode.dev/readme/agent.webp)
 
@@ -80,9 +86,10 @@ An editor (Monaco, ported to Flutter), a terminal and Source Control with a comm
 - **Desktop:** macOS 12 or later (Apple silicon or Intel), Windows 10 or later (x64 or Arm64), or Linux: Ubuntu 22.04 or later and other Debian-based distributions (x64 or arm64).
 - **Phone:** Android 7.0 or later, or iOS 15 or later (beta on TestFlight), paired with BaoCode on a computer.
 - **Browser extension:** Chrome, Edge, Brave or Arc, on macOS or Windows.
-- Antigravity or [Claude Code](https://github.com/anthropics/claude-code), if you have them; otherwise, any model provider you add.
+- **Pi (primary runtime in this fork):** Pi 1.4.0 or later with Node.js 22.19+. See the [Pi support guide](docs/pi.md).
+- Antigravity or [Claude Code](https://github.com/anthropics/claude-code), if you want to use those kernels; otherwise, any model provider you add.
 
-All of it is on the [download page](https://baocode.dev/download).
+Upstream binaries from the download page do not include this fork's Pi integration. Build this fork from source using the instructions below.
 
 ## Building from source
 
@@ -127,7 +134,7 @@ Releases are built and published by CI when a `v*` tag is pushed; versions, sign
 
 ## Feedback
 
-[Issues](https://github.com/baocode-dev/baocode/issues) are welcome. With code production efficiency having exploded, what we need most are your ideas and verification results—so public pull requests are closed, and we no longer accept external code contributions.
+[Issues](https://github.com/xueanxi/baocode-pi/issues) for this Pi-focused fork are welcome. For upstream BaoCode issues and contributions, see [baocode-dev/baocode](https://github.com/baocode-dev/baocode/issues).
 
 ## Code signing policy
 
