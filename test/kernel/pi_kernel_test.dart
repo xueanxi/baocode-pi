@@ -2,8 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:bao_markdown/bao_markdown.dart';
 import 'package:baocode/chat/chat_models.dart';
+import 'package:baocode/chat/chat_screen.dart';
 import 'package:baocode/chat/chat_session.dart';
+import 'package:baocode/chat/chat_history_view.dart';
+import 'package:baocode/chat/composer/composer_controller.dart';
 import 'package:baocode/kernel/agent_kernel.dart';
 import 'package:baocode/kernel/claude_code/claude_auxiliary_setting.dart';
 import 'package:baocode/kernel/claude_code/claude_haiku.dart';
@@ -19,8 +23,12 @@ import 'package:baocode/kernel/pi/pi_session_catalog_io.dart';
 import 'package:baocode/kernel/pi/pi_transport.dart';
 import 'package:baocode/workspace/preference_store.dart';
 import 'package:baocode/workspace/workspace.dart';
+import 'package:baocode/theme/app_theme.dart';
+import 'package:baocode/chat/widgets/user_message_bubble.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:super_sliver_list/super_sliver_list.dart';
 
 const _descriptor = KernelDescriptor(
   id: 'pi',
@@ -62,6 +70,139 @@ void main() {
     await pumpEventQueue();
     expect(kernel.health.status, KernelHealthStatus.ready);
   }
+
+  testWidgets('a sent Pi message opens in place when clicked', (tester) async {
+    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    late final KernelDescriptor descriptor;
+    descriptor = KernelDescriptor(
+      id: 'pi',
+      label: 'Pi',
+      icon: Icons.data_object_rounded,
+      description: 'Pi',
+      create: (context) =>
+          PiKernel(descriptor, context, start: (_) async => server),
+    );
+    final session = ChatSession(
+      kernel: descriptor,
+      kernels: [descriptor],
+      historyCount: 0,
+    );
+    addTearDown(session.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(),
+        home: ChatScreen(session: session),
+      ),
+    );
+    await tester.pump();
+    server.promptDisposition = 'started';
+    session.send(const ComposerMessage(text: 'Hello Pi'));
+    await tester.pump(const Duration(milliseconds: 100));
+    server.emit({'type': 'agent_settled'});
+    await tester.pump(const Duration(milliseconds: 100));
+
+    await tester.tap(
+      find.ancestor(
+        of: find.descendant(
+          of: find.byType(SuperListView),
+          matching: find.text('Hello Pi'),
+        ),
+        matching: find.byType(UserMessageBubble),
+      ),
+    );
+    await tester.pump();
+
+    expect(
+      find.descendant(
+        of: find.byType(ChatHistoryView),
+        matching: find.byType(MarkdownEditor),
+      ),
+      findsOneWidget,
+    );
+    final editor = tester.widget<MarkdownEditor>(
+      find.descendant(
+        of: find.byType(ChatHistoryView),
+        matching: find.byType(MarkdownEditor),
+      ),
+    );
+    final controller = editor.controller as ComposerController;
+    controller.replace(0, controller.length, 'Edited Pi');
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump(const Duration(milliseconds: 100));
+
+    final prompts = server.written
+        .where((message) => message['type'] == 'prompt')
+        .map((message) => message['message'])
+        .toList();
+    expect(prompts, hasLength(3));
+    expect(prompts[0], 'Hello Pi');
+    expect(prompts[1], '/baocode_rewind pi-user-1');
+    expect(prompts[2], startsWith('Edited Pi'));
+    expect((session.itemAt(0) as UserMessageItem).text, 'Edited Pi');
+    server.emit({'type': 'agent_settled'});
+    await tester.pump(const Duration(milliseconds: 100));
+  });
+
+  test('rewinds Pi before a sent message and can rewind again', () async {
+    await ready();
+    kernel.send(const KernelTurn(id: 't1', text: 'first'));
+    await pumpEventQueue();
+    server.emit({'type': 'agent_settled'});
+    kernel.send(const KernelTurn(id: 't2', text: 'second'));
+    await pumpEventQueue();
+    server.emit({'type': 'agent_settled'});
+    await pumpEventQueue();
+
+    expect(await kernel.rewind(itemId: 't2', index: 1, turns: 1), isTrue);
+    expect(
+      server.written.singleWhere(
+        (message) =>
+            message['type'] == 'prompt' &&
+            message['message'] == '/baocode_rewind pi-user-2',
+      ),
+      isNotNull,
+    );
+    expect(events.whereType<Rewound>().single.itemId, 't2');
+
+    kernel.send(const KernelTurn(id: 't3', text: 'replacement'));
+    await pumpEventQueue();
+    server.emit({'type': 'agent_settled'});
+    await pumpEventQueue();
+    expect(await kernel.rewind(itemId: 't1', index: 0, turns: 2), isTrue);
+    expect(
+      server.written.where(
+        (message) =>
+            message['type'] == 'prompt' &&
+            message['message'] == '/baocode_rewind pi-user-1',
+      ),
+      hasLength(1),
+    );
+  });
+
+  test('a rejected Pi rewind leaves the conversation in place', () async {
+    await ready();
+    server.rejectRewind = true;
+    kernel.send(const KernelTurn(id: 't1', text: 'first'));
+    await pumpEventQueue();
+    server.emit({'type': 'agent_settled'});
+    await pumpEventQueue();
+
+    expect(await kernel.rewind(itemId: 't1', index: 0, turns: 1), isFalse);
+    expect(events.whereType<Rewound>(), isEmpty);
+    expect(
+      events.whereType<ItemUpserted>().map((event) => event.item),
+      contains(
+        isA<NoticeItem>().having(
+          (notice) => notice.text,
+          'text',
+          contains('Could not rewind Pi conversation'),
+        ),
+      ),
+    );
+  });
 
   test('renders BaoCode MCP tools with their kind and summary', () async {
     final tool = ClaudeSdkTool(
@@ -1047,7 +1188,13 @@ class _FakePi implements PiTransport, PiTaskHost {
   final List<Map<String, Object?>> written = [];
   final Map<String, String> files = {};
   Object? promptDisposition;
+  bool rejectRewind = false;
   bool closed = false;
+  int _nextEntry = 0;
+  String _leaf = 'root';
+  final List<Map<String, Object?>> entries = [
+    {'id': 'root', 'type': 'model_change', 'parentId': null},
+  ];
 
   @override
   Stream<Map<String, Object?>> get messages => _out.stream;
@@ -1105,6 +1252,7 @@ class _FakePi implements PiTransport, PiTaskHost {
       case 'get_commands':
         _respond(id, type, {
           'commands': const [
+            {'name': 'baocode_rewind', 'description': 'Internal rewind'},
             {
               'name': 'skill:pdf',
               'description': 'Read PDFs',
@@ -1112,6 +1260,8 @@ class _FakePi implements PiTransport, PiTaskHost {
             },
           ],
         });
+      case 'get_entries':
+        _respond(id, type, {'entries': entries, 'leafId': _leaf});
       case 'set_model':
         _respond(id, type, {
           'provider': message['provider'],
@@ -1122,7 +1272,30 @@ class _FakePi implements PiTransport, PiTaskHost {
       case 'abort':
         _respond(id, type, {});
       case 'prompt':
-        _respond(id, type, {'disposition': ?promptDisposition});
+        final text = message['message'];
+        if (text is String && text.startsWith('/baocode_rewind ')) {
+          final entryId = text.substring('/baocode_rewind '.length);
+          final target = entries
+              .where((entry) => entry['id'] == entryId)
+              .firstOrNull;
+          if (!rejectRewind && target != null) _leaf = '${target['parentId']}';
+          _respond(id, type, {'disposition': 'handled'});
+        } else {
+          final entryId = 'pi-user-${++_nextEntry}';
+          entries.add({
+            'id': entryId,
+            'type': 'message',
+            'parentId': _leaf,
+            'message': {
+              'role': 'user',
+              'content': [
+                {'type': 'text', 'text': text},
+              ],
+            },
+          });
+          _leaf = entryId;
+          _respond(id, type, {'disposition': ?promptDisposition});
+        }
       case 'extension_ui_response':
         return;
     }

@@ -31,6 +31,7 @@ class PiKernel
         ProvidesCommands,
         ReportsContext,
         QueuesMessages,
+        RewindsConversation,
         RunsBackgroundTasks,
         AcceptsImages,
         LoadsHistory,
@@ -157,6 +158,11 @@ class PiKernel
   final Set<String> _sessionApprovals = {};
 
   final List<KernelTurn> _queue = [];
+  // BaoCode turn id to Pi entry id. Null until the active branch is read;
+  // empty for handled slash commands that never entered Pi's message tree.
+  final List<(String, String?)> _userTurns = [];
+  bool _historyLoaded = false;
+  bool _rewindCommandAvailable = false;
   final Set<String> _sent = {};
   KernelTurn? _active;
   DateTime? _turnStarted;
@@ -362,6 +368,11 @@ class PiKernel
     try {
       final data = await _request('get_commands');
       final raw = data['commands'];
+      _rewindCommandAvailable =
+          raw is List &&
+          raw.any(
+            (command) => command is Map && command['name'] == 'baocode_rewind',
+          );
       commands = [
         const KernelCommand(
           'compact',
@@ -370,7 +381,8 @@ class PiKernel
         ),
         if (raw is List)
           for (final command in raw.whereType<Map>())
-            if (command['name'] is String)
+            if (command['name'] is String &&
+                command['name'] != 'baocode_rewind')
               KernelCommand(
                 '${command['name']}',
                 '${command['description'] ?? ''}',
@@ -379,6 +391,7 @@ class PiKernel
       ];
     } on Object {
       commands = const [];
+      _rewindCommandAvailable = false;
     }
   }
 
@@ -410,12 +423,17 @@ class PiKernel
   Future<void> _loadHistory() async {
     final resume = _context.resume;
     final read = _readHistory;
-    if (resume == null || read == null) return;
+    if (_historyLoaded || resume == null || read == null) return;
+    _historyLoaded = true;
     loadingHistory = true;
     emitInfoChanged();
     try {
       final records = await read(resume);
       if (!_disposed && records.isNotEmpty) {
+        _userTurns.addAll([
+          for (final record in records)
+            if (record.item is UserMessageItem) (record.id, record.id),
+        ]);
         emit(
           HistoryPrepended(nextSeq, [
             for (final record in records) (record.id, record.item),
@@ -563,6 +581,7 @@ class PiKernel
   @override
   void send(KernelTurn turn) {
     if (_disposed || !_sent.add(turn.id)) return;
+    _userTurns.add((turn.id, null));
     final queued = _active != null || _queue.isNotEmpty;
     if (turn.now && _active != null) {
       _queue.removeWhere((item) => item.id == turn.id);
@@ -615,6 +634,7 @@ class PiKernel
           }, null);
           if (_active != turn) continue;
           if (result['disposition'] == 'handled') {
+            _markWithoutNativeEntry(turn.id);
             _endTurn(turn, interrupted: false);
           } else if (result['disposition'] == null) {
             // Older Pi versions omit the disposition for handled commands.
@@ -679,6 +699,8 @@ class PiKernel
     final index = _queue.indexWhere((turn) => turn.id == turnId);
     if (index < 0) return false;
     _queue.removeAt(index);
+    final turn = _userTurns.indexWhere((item) => item.$1 == turnId);
+    if (turn >= 0) _userTurns.removeAt(turn);
     emit(ItemRemoved(nextSeq, turnId));
     emit(QueueReordered(nextSeq, [for (final turn in _queue) turn.id]));
     return true;
@@ -704,6 +726,110 @@ class PiKernel
     final turn = _queue.removeAt(old);
     _queue.insert(index.clamp(0, _queue.length), turn);
     emit(QueueReordered(nextSeq, [for (final item in _queue) item.id]));
+  }
+
+  void _markWithoutNativeEntry(String turnId) {
+    final index = _userTurns.indexWhere((turn) => turn.$1 == turnId);
+    if (index < 0 || _userTurns[index].$2 != null) return;
+    _userTurns[index] = (turnId, '');
+  }
+
+  @override
+  Future<bool> rewind({
+    required String itemId,
+    required int index,
+    required int turns,
+    String? lastSeen,
+  }) async {
+    if (!_rewindCommandAvailable) {
+      return _rewindFailed('Pi does not support rewinding this session');
+    }
+    try {
+      final before = await _request('get_entries');
+      final branch = _activeBranch(before);
+      final users = [
+        for (final entry in branch)
+          if (_isUserEntry(entry)) entry,
+      ];
+      // Live turns keep BaoCode ids in the UI; resolve them against Pi's
+      // active branch in send order before asking Pi to rewind.
+      var cursor = 0;
+      for (var i = 0; i < _userTurns.length; i++) {
+        final (turnId, entryId) = _userTurns[i];
+        if (entryId == '') continue;
+        if (entryId == null) {
+          if (cursor >= users.length) {
+            return _rewindFailed('Pi message history changed elsewhere');
+          }
+          _userTurns[i] = (turnId, '${users[cursor++]['id']}');
+        } else {
+          final at = users.indexWhere((entry) => entry['id'] == entryId);
+          if (at < 0) {
+            return _rewindFailed('Pi message history changed elsewhere');
+          }
+          cursor = at + 1;
+        }
+      }
+      final turn = _userTurns.indexWhere(
+        (item) => item.$1 == itemId || item.$2 == itemId,
+      );
+      if (turn < 0) return _rewindFailed('Message was not found in Pi');
+      final entryId = _userTurns[turn].$2;
+      final target = branch.firstWhere((entry) => entry['id'] == entryId);
+      final parent = target['parentId'];
+      final result = await _request('prompt', {
+        'message': '/baocode_rewind $entryId',
+      });
+      if (result['disposition'] != 'handled') {
+        return _rewindFailed('Pi did not accept the rewind');
+      }
+      final after = await _request('get_entries');
+      if (after['leafId'] != parent) {
+        return _rewindFailed('Pi did not rewind the conversation');
+      }
+      _userTurns.removeRange(turn, _userTurns.length);
+      emit(Rewound(nextSeq, itemId: itemId, index: index));
+      return true;
+    } on Object catch (error) {
+      return _rewindFailed('$error');
+    }
+  }
+
+  bool _rewindFailed(String detail) {
+    _notice('Could not rewind Pi conversation: $detail', NoticeKind.error);
+    return false;
+  }
+
+  List<Map<String, Object?>> _activeBranch(Map<String, Object?> data) {
+    final raw = data['entries'];
+    final leaf = data['leafId'];
+    if (raw is! List || leaf is! String) return const [];
+    // get_entries also contains abandoned branches: only the leaf's ancestry
+    // is the conversation Pi will send to the model.
+    final entries = <String, Map<String, Object?>>{};
+    for (final entry in raw.whereType<Map>()) {
+      final id = entry['id'];
+      if (id is String) entries[id] = entry.cast<String, Object?>();
+    }
+    final branch = <Map<String, Object?>>[];
+    final seen = <String>{};
+    String? current = leaf;
+    while (current != null && seen.add(current)) {
+      final entry = entries[current];
+      if (entry == null) return const [];
+      branch.add(entry);
+      final parent = entry['parentId'];
+      current = parent is String ? parent : null;
+    }
+    if (current != null) return const [];
+    return branch.reversed.toList();
+  }
+
+  bool _isUserEntry(Map<String, Object?> entry) {
+    final message = entry['message'];
+    return entry['type'] == 'message' &&
+        message is Map &&
+        message['role'] == 'user';
   }
 
   void _endTurn(KernelTurn turn, {required bool interrupted}) {

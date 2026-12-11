@@ -41,6 +41,7 @@ delete process.env.BAOCODE_PI_PERMISSION;
 const handlers = {};
 const starts = [];
 const registrations = [];
+const commands = {};
 const pi = {
   on: (name, handler) => {
     if (name === "before_agent_start") starts.push(handler);
@@ -54,6 +55,7 @@ const pi = {
     { name: "write", sourceInfo: { source: "builtin" } },
   ],
   registerTool: () => {},
+  registerCommand: (name, options) => { commands[name] = options; },
   registerMcpServer: (name) => registrations.push(name),
 };
 const mod = await import(pathToFileURL(process.argv[2]).href);
@@ -94,7 +96,20 @@ const prompt = await starts[1]({
   ...startEvent,
   systemPrompt: firstStart?.systemPrompt ?? startEvent.systemPrompt,
 });
-console.log(JSON.stringify({ denied, write, read, outside, confirmations, input, prompt }));
+const navigated = [];
+await commands.baocode_rewind.handler('u1', {
+  sessionManager: {
+    getEntry: (id) => id === 'u1'
+      ? { type: 'message', message: { role: 'user' } }
+      : undefined,
+  },
+  navigateTree: async (id) => { navigated.push(id); },
+});
+await commands.baocode_rewind.handler('missing', {
+  sessionManager: { getEntry: () => undefined },
+  navigateTree: async (id) => { navigated.push(id); },
+});
+console.log(JSON.stringify({ denied, write, read, outside, confirmations, input, prompt, navigated }));
 ''');
     final result = await Process.run('node', [
       '--experimental-strip-types',
@@ -116,5 +131,6 @@ console.log(JSON.stringify({ denied, write, read, outside, confirmations, input,
     expect('${decoded['input']}', contains('handled'));
     expect('${decoded['prompt']}', isNot(contains('<name>review</name>')));
     expect('${decoded['prompt']}', contains('<name>keep</name>'));
+    expect(decoded['navigated'], ['u1']);
   });
 }

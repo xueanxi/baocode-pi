@@ -25,6 +25,31 @@ export default async function baocodePermissions(pi: ExtensionAPI) {
   const originals = new Map<string, { exists: boolean; text: string }>();
   const background = new Map<number, () => void>();
 
+  try {
+    pi.registerCommand("baocode_rewind", {
+      description: "Rewind the BaoCode conversation before a user message",
+      handler: async (args, ctx) => {
+        const entryId = args.trim();
+        const entry = ctx.sessionManager.getEntry(entryId);
+        if (
+          !entry ||
+          entry.type !== "message" ||
+          entry.message.role !== "user"
+        )
+          return;
+        try {
+          // BaoCode verifies the resulting leaf and reports failures itself;
+          // throwing here would make Pi treat a rejected rewind as an
+          // extension load failure.
+          await ctx.navigateTree(entryId);
+        } catch {}
+      },
+    });
+  } catch (error) {
+    // Older Pi builds without extension commands still keep permissions.
+    console.error("BaoCode rewind command failed to register", error);
+  }
+
   const builtin = (name: string) =>
     (pi.getAllTools?.() ?? []).some(
       (tool) => tool.name === name && tool.sourceInfo?.source === "builtin",
