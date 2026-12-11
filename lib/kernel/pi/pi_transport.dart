@@ -39,6 +39,14 @@ class PiLaunch {
     this.mcpSession = '',
     this.exposeMcp = true,
     this.readablePaths = const [],
+    this.additionalDirectories = const [],
+    this.instructions = '',
+    this.ownPrompt = false,
+    this.tools,
+    this.userServers = false,
+    this.allowedTools = const [],
+    this.approvesAll = false,
+    this.planMode = false,
   });
 
   final String cwd;
@@ -63,6 +71,30 @@ class PiLaunch {
   /// Folders a read-only auxiliary task may inspect; empty means no tools.
   final List<String> readablePaths;
 
+  /// Extra workspace folders made visible to Pi alongside [cwd].
+  final List<String> additionalDirectories;
+
+  /// Workspace instructions appended to Pi's prompt, or its whole prompt.
+  final String instructions;
+
+  /// Whether [instructions] replaces Pi's default system prompt.
+  final bool ownPrompt;
+
+  /// The workspace's built-in tool allowlist; null keeps Pi's defaults.
+  final List<String>? tools;
+
+  /// Whether a tool allowlist also keeps the user's own MCP servers.
+  final bool userServers;
+
+  /// Workspace tools that never require interactive approval.
+  final List<String> allowedTools;
+
+  /// Unattended workspace policy: approve every otherwise allowed tool.
+  final bool approvesAll;
+
+  /// Read-only planning: writes and other non-read-only tools are blocked.
+  final bool planMode;
+
   final Future<ApprovalDecision?> Function(ApprovalRequest request)? onMcpAsk;
 
   PiLaunch copyWith({
@@ -75,6 +107,14 @@ class PiLaunch {
     String? mcpSession,
     bool? exposeMcp,
     List<String>? readablePaths,
+    List<String>? additionalDirectories,
+    String? instructions,
+    bool? ownPrompt,
+    List<String>? tools,
+    bool? userServers,
+    List<String>? allowedTools,
+    bool? approvesAll,
+    bool? planMode,
   }) => PiLaunch(
     cwd: cwd ?? this.cwd,
     sessionPath: sessionPath ?? this.sessionPath,
@@ -85,7 +125,100 @@ class PiLaunch {
     onMcpAsk: onMcpAsk ?? this.onMcpAsk,
     exposeMcp: exposeMcp ?? this.exposeMcp,
     readablePaths: readablePaths ?? this.readablePaths,
+    additionalDirectories: additionalDirectories ?? this.additionalDirectories,
+    instructions: instructions ?? this.instructions,
+    ownPrompt: ownPrompt ?? this.ownPrompt,
+    tools: tools ?? this.tools,
+    userServers: userServers ?? this.userServers,
+    allowedTools: allowedTools ?? this.allowedTools,
+    approvesAll: approvesAll ?? this.approvesAll,
+    planMode: planMode ?? this.planMode,
   );
+}
+
+/// Claude tool names that have a direct Pi equivalent. Unknown names are
+/// kept verbatim so extension and MCP tool rules continue to work.
+String piToolName(String name) {
+  final base = name.split('(').first.trim();
+  return switch (base.toLowerCase()) {
+    'read' || 'readfile' => 'read',
+    'write' || 'writefile' => 'write',
+    'edit' || 'editfile' || 'notebookedit' => 'edit',
+    'bash' || 'shell' => 'bash',
+    'powershell' => 'powershell',
+    'glob' || 'find' => 'find',
+    'grep' || 'search' => 'grep',
+    'ls' || 'listdir' => 'ls',
+    _ => base,
+  };
+}
+
+bool _matchesTool(String pattern, String name) {
+  final escaped = RegExp.escape(pattern).replaceAll(r'\*', '.*');
+  return RegExp('^$escaped\$', caseSensitive: false).hasMatch(name);
+}
+
+/// The workspace rules BaoCode's permission extension enforces at runtime.
+/// CLI tool selection hides disallowed tools from the model; this also covers
+/// resumed sessions whose active tool set Pi restores from the session tree.
+List<String> piAllowedTools(List<String> allowedTools) => [
+  for (final raw in allowedTools)
+    if (raw.trim().isNotEmpty) _piAllowedRule(raw.trim()),
+];
+
+String _piAllowedRule(String rule) {
+  final open = rule.indexOf('(');
+  if (open < 0 || !rule.endsWith(')')) return piToolName(rule);
+  final base = piToolName(rule.substring(0, open));
+  final args = rule.substring(open + 1, rule.length - 1).trim();
+  return '$base($args)';
+}
+
+bool piToolAllowed(List<String> allowedTools, String tool) =>
+    allowedTools.any((pattern) => _matchesTool(pattern, tool));
+
+/// The effective Pi tool selection for a workspace, including BaoCode's
+/// own MCP tools when this launch exposes them.
+List<String>? piWorkspaceTools(PiLaunch launch) {
+  final tools = launch.tools;
+  if (tools == null) return null;
+  return {
+    for (final tool in tools)
+      if (tool.trim().isNotEmpty) piToolName(tool),
+    if (launch.exposeMcp) 'mcp__baocode__*',
+  }.toList();
+}
+
+/// Pi CLI arguments shared by local processes and the SSH server.
+List<String> piLaunchArguments(PiLaunch launch) {
+  final args = <String>[
+    '--mode',
+    'rpc',
+    if (launch.sessionPath case final session?) ...['--session', session],
+  ];
+  final prompt = [
+    if (launch.additionalDirectories.isNotEmpty)
+      'Additional workspace directories:\n${launch.additionalDirectories.map((path) => '- $path').join('\n')}',
+    if (launch.instructions.trim().isNotEmpty) launch.instructions.trim(),
+  ].join('\n\n');
+  if (prompt.isNotEmpty) {
+    args.addAll([
+      launch.ownPrompt ? '--system-prompt' : '--append-system-prompt',
+      prompt,
+    ]);
+  }
+  final selected = piWorkspaceTools(launch);
+  if (selected != null) {
+    if (selected.isEmpty) {
+      args.add('--no-tools');
+    } else {
+      args.addAll(['--tools', selected.join(',')]);
+      if (!launch.userServers && !launch.exposeMcp) {
+        args.addAll(['--exclude-tools', 'mcp__*']);
+      }
+    }
+  }
+  return args;
 }
 
 /// Pi's side of the adapter: JSON lines over the RPC process's stdio.

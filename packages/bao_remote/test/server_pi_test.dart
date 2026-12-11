@@ -54,6 +54,32 @@ void main() {
     expect(await file.exists(), isFalse);
   });
 
+  test('forks only the requested active branch prefix', () async {
+    final source = File(p.join(dir.path, 'source.jsonl'));
+    await source.writeAsString(
+      jsonEncode({'type': 'session', 'id': 's1', 'cwd': '/project'}),
+    );
+    final branch = <Map<String, Object?>>[
+      {'type': 'message', 'id': 'u1', 'parentId': null},
+      {'type': 'message', 'id': 'u2', 'parentId': 'u1'},
+    ];
+
+    final path = await pi.fork(
+      path: source.path,
+      cwd: '/project',
+      into: 'fork-id',
+      branch: branch,
+      before: 'u2',
+      title: 'Fork',
+    );
+
+    final entries = (await pi.read(path)).cast<Map<String, Object?>>();
+    expect(entries.first['id'], 'fork-id');
+    expect(entries[1]['id'], 'u1');
+    expect(entries.last['name'], 'Fork');
+    expect(entries.any((entry) => entry['id'] == 'u2'), isFalse);
+  });
+
   test(
     'stages the permission extension in a private removable directory',
     () async {

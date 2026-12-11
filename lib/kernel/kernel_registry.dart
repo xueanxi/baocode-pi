@@ -15,7 +15,8 @@ abstract final class KernelRegistry {
     label: 'Pi',
     icon: Icons.data_object_rounded,
     description: 'Your Pi coding agent, models and extensions',
-    create: (context) => PiKernel(pi, context, start: startPi),
+    create: (context) =>
+        PiKernel(pi, context, start: startPi, forkSession: forkPiSession),
     catalog: PiCatalog(),
   );
 

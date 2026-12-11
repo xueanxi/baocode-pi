@@ -96,6 +96,7 @@ abstract final class RemoteProtocol {
   static const piProjects = 'pi/projects';
   static const piRead = 'pi/read';
   static const piDelete = 'pi/delete';
+  static const piFork = 'pi/fork';
 
   // Antigravity ACP.
   static const agyVersion = 'agy/version';

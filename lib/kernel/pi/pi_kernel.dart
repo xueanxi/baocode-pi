@@ -5,11 +5,14 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../chat/chat_models.dart';
+import '../../usage/usage_ledger.dart';
+import '../../usage/usage_record.dart';
 import '../claude_code/claude_sdk_tools.dart';
 import '../extension_switches.dart';
 import '../agent_kernel.dart';
 import '../kernel_event.dart';
 import '../kernel_types.dart';
+import '../queued_messages.dart';
 import '../unified_diff.dart';
 import 'pi_history.dart';
 import 'pi_process_transport.dart';
@@ -28,10 +31,14 @@ class PiKernel
         SelectsModel,
         SelectsEffort,
         SelectsPermission,
+        SelectsMode,
+        StartsPlans,
         ProvidesCommands,
         ReportsContext,
+        ReportsUsage,
         QueuesMessages,
         RewindsConversation,
+        ForksConversation,
         RunsBackgroundTasks,
         AcceptsImages,
         LoadsHistory,
@@ -41,7 +48,9 @@ class PiKernel
     this._context, {
     this._start = startPiProcess,
     PiHistoryReader? readHistory,
-  }) : _readHistory = readHistory ?? readPiHistory {
+    PiForkSession? forkSession,
+  }) : _readHistory = readHistory ?? readPiHistory,
+       _forkSession = forkSession {
     final settings = _context.settings;
     final requested = settings[KernelChoiceKind.model.name];
     _model = LocalChoice(
@@ -59,6 +68,13 @@ class PiKernel
       ).launchValue,
       onChanged: _permissionChanged,
     );
+    _mode = LocalChoice(
+      _modes,
+      selected: settings[KernelChoiceKind.mode.name] == 'plan'
+          ? 'plan'
+          : 'agent',
+      onChanged: _modeChanged,
+    );
     _subscription = null;
     ExtensionSwitches.changes?.addListener(_switchesChanged);
   }
@@ -66,6 +82,7 @@ class PiKernel
   final KernelContext _context;
   final PiTransportFactory _start;
   final PiHistoryReader? _readHistory;
+  final PiForkSession? _forkSession;
 
   @override
   final KernelDescriptor descriptor;
@@ -80,6 +97,11 @@ class PiKernel
   bool _disposed = false;
 
   KernelHealth _health = const KernelHealth(KernelHealthStatus.idle);
+
+  KernelWorkspace? get _workspace => _context.workspace?.call();
+
+  QueuedMessages get _queuedMessages =>
+      _workspace?.queuedMessages ?? QueuedMessages.current();
 
   @override
   KernelHealth get health => _health;
@@ -100,6 +122,25 @@ class PiKernel
   @override
   late final KernelChoiceSource permission = _permission;
   late final LocalChoice _permission;
+
+  static const _modes = [
+    KernelOption(
+      'agent',
+      'Agent',
+      Icons.auto_awesome_outlined,
+      'Explore and implement changes',
+    ),
+    KernelOption(
+      'plan',
+      'Plan',
+      Icons.assignment_outlined,
+      'Analyze first and approve a plan before building',
+    ),
+  ];
+
+  @override
+  late final KernelChoiceSource mode = _mode;
+  late final LocalChoice _mode;
 
   static const _permissions = [
     KernelOption(
@@ -177,9 +218,19 @@ class PiKernel
   Timer? _taskTimer;
   bool _pollingTasks = false;
   int _assistantMessages = 0;
+  int _assistantEnds = 0;
+  final Set<int> _recordedUsageEnds = {};
+  DateTime? _messageStartedAt;
+  double? _sessionCost;
   TurnUsage? _turnUsage;
+  String _turnPlanText = '';
+  int _planRounds = 0;
+  PlanItem? _awaitingPlan;
+  String? _awaitingPlanId;
+  bool _startsPlan = false;
   bool _pumping = false;
   String? _launchedPermission;
+  String? _launchedMode;
   String? _pendingTitle;
   ExtensionSwitches _launchedSwitches = ExtensionSwitches.none;
   bool _switchesDirty = false;
@@ -225,8 +276,10 @@ class PiKernel
     _setHealth(const KernelHealth(KernelHealthStatus.starting));
     try {
       final cwd = _context.cwd ?? _context.resume?.cwd ?? '.';
+      final workspace = _workspace;
       final permissionMode = PiPermissionMode.parse(permission.selected);
       _launchedPermission = permissionMode.launchValue;
+      _launchedMode = mode.selected ?? 'agent';
       _launchedSwitches = ExtensionSwitches.current();
       _mcpSession =
           'pi-${DateTime.now().microsecondsSinceEpoch}-${math.Random().nextInt(1 << 32)}';
@@ -239,6 +292,17 @@ class PiKernel
           switches: _launchedSwitches,
           mcpSession: _mcpSession,
           onMcpAsk: _askFromSdk,
+          additionalDirectories: [
+            ...?workspace?.folders,
+            ...?workspace?.reaches,
+          ],
+          instructions: workspace?.instructions ?? '',
+          ownPrompt: workspace?.ownPrompt ?? false,
+          tools: workspace?.tools,
+          userServers: workspace?.userServers ?? false,
+          allowedTools: workspace?.allowedTools ?? const [],
+          approvesAll: workspace?.approvesAll ?? false,
+          planMode: _launchedMode == 'plan',
         ),
       );
       if (_disposed || _releasing || generation != _generation) {
@@ -428,7 +492,17 @@ class PiKernel
     loadingHistory = true;
     emitInfoChanged();
     try {
-      final records = await read(resume);
+      final List<Map<String, Object?>> branch;
+      try {
+        branch = _activeBranch(await _request('get_entries'));
+      } on Object catch (error) {
+        _notice(
+          'Could not read the active Pi branch: $error',
+          NoticeKind.error,
+        );
+        return;
+      }
+      final records = piHistoryOnBranch(await read(resume), branch);
       if (!_disposed && records.isNotEmpty) {
         _userTurns.addAll([
           for (final record in records)
@@ -519,6 +593,96 @@ class PiKernel
     }
   }
 
+  void _modeChanged(String id) {
+    if (_active != null || _starting != null || _restarting != null) {
+      _mode.reported = _launchedMode;
+      emitInfoChanged();
+      return;
+    }
+    unawaited(_restart());
+  }
+
+  @override
+  void startBuilding() {
+    if (_mode.selected != 'plan') return;
+    _startsPlan = true;
+    _mode.select('agent');
+    final plan = _awaitingPlan;
+    if (plan == null) return;
+    final id = _awaitingPlanId;
+    _awaitingPlan = null;
+    _awaitingPlanId = null;
+    emit(
+      ItemUpserted(
+        nextSeq,
+        id ?? 'pi-plan-approved',
+        plan.copyWith(status: PlanStatus.approved),
+      ),
+    );
+  }
+
+  @override
+  List<RateLimitWindow> get accountLimits => const [];
+
+  @override
+  String? get usageAccount => null;
+
+  @override
+  Future<void> refreshUsage({bool force = false}) async {
+    _reportStats();
+  }
+
+  void _reportStats() => emit(
+    StatsReported(
+      nextSeq,
+      UsageStats(costUsd: _sessionCost, account: usageAccount),
+    ),
+  );
+
+  void _recordUsage(Map raw) {
+    final index = _assistantEnds++;
+    if (!_recordedUsageEnds.add(index)) return;
+    final started = _messageStartedAt ?? DateTime.now();
+    _messageStartedAt = null;
+    final usage = raw['usage'];
+    if (usage is! Map) return;
+    int? number(String key) =>
+        usage[key] is num ? (usage[key] as num).toInt() : null;
+    final timestamp = raw['timestamp'];
+    final at = timestamp is num
+        ? DateTime.fromMillisecondsSinceEpoch(timestamp.toInt())
+        : started;
+    final cost = usage['cost'];
+    final totalCost = cost is Map && cost['total'] is num
+        ? (cost['total'] as num).toDouble()
+        : null;
+    if (totalCost != null) {
+      _sessionCost = (_sessionCost ?? 0) + totalCost;
+    }
+    UsageLedger.current.record(
+      UsageCall(
+        at: at,
+        duration: DateTime.now().difference(started),
+        status: raw['stopReason'] == 'error' ? 500 : 200,
+        provider: raw['provider'] is String ? raw['provider'] as String : 'pi',
+        model: raw['model'] is String ? raw['model'] as String : 'pi',
+        session: _sessionId,
+        promptId: _active?.id,
+        input: number('input') ?? 0,
+        output: number('output') ?? 0,
+        cacheRead: number('cacheRead') ?? 0,
+        cacheWrite: number('cacheWrite') ?? 0,
+        reasoning: number('reasoning') ?? 0,
+        stopReason: raw['stopReason'] is String
+            ? raw['stopReason'] as String
+            : null,
+        sessionTitle: _context.resume?.title,
+        project: _context.cwd ?? _context.resume?.cwd,
+      ),
+    );
+    _reportStats();
+  }
+
   void _permissionChanged(String id) {
     if (_active != null || _starting != null || _restarting != null) {
       _permission.reported = _launchedPermission;
@@ -562,6 +726,61 @@ class PiKernel
   // --- Turns -----------------------------------------------------------------
 
   @override
+  bool get canFork =>
+      _forkSession != null && _sessionId != null && _sessionFile != null;
+
+  @override
+  Future<SessionRecord?> fork({String? before, required String title}) async {
+    final (forkSession, id, path) = (_forkSession, _sessionId, _sessionFile);
+    if (forkSession == null || id == null || path == null) return null;
+    final into = _newSessionId();
+    final cwd = _context.cwd ?? _context.resume?.cwd ?? '.';
+    try {
+      final branch = _activeBranch(await _request('get_entries'));
+      final forkedPath = await forkSession(
+        cwd: cwd,
+        session: SessionRecord(
+          id: id,
+          title: title,
+          updatedAt: DateTime.now(),
+          cwd: cwd,
+          path: path,
+        ),
+        into: into,
+        branch: branch,
+        before: before,
+        title: title,
+      );
+      return SessionRecord(
+        id: into,
+        title: title,
+        updatedAt: DateTime.now(),
+        cwd: cwd,
+        path: forkedPath,
+      );
+    } on Object catch (error) {
+      emit(
+        ItemUpserted(
+          nextSeq,
+          'fork:${before ?? id}',
+          NoticeItem(NoticeKind.error, 'Could not fork: $error'),
+        ),
+      );
+      return null;
+    }
+  }
+
+  static final _random = math.Random.secure();
+
+  static String _newSessionId() {
+    String hex(int length) =>
+        [for (var i = 0; i < length; i++) _random.nextInt(16).toRadixString(16)]
+            .join();
+    final variant = (8 + _random.nextInt(4)).toRadixString(16);
+    return '${hex(8)}-${hex(4)}-4${hex(3)}-$variant${hex(3)}-${hex(12)}';
+  }
+
+  @override
   void rename(String title) {
     if (_transport == null) {
       _pendingTitle = title;
@@ -581,7 +800,24 @@ class PiKernel
   @override
   void send(KernelTurn turn) {
     if (_disposed || !_sent.add(turn.id)) return;
+    if (_startsPlan) {
+      _startsPlan = false;
+      turn = KernelTurn(
+        id: turn.id,
+        text: turn.text,
+        mentions: turn.mentions,
+        images: turn.images,
+        now: turn.now,
+        notes: [...turn.notes, 'The user approved the plan. Implement it now.'],
+      );
+    }
     _userTurns.add((turn.id, null));
+    if (_active != null &&
+        _queuedMessages == QueuedMessages.duringTurn &&
+        !turn.now) {
+      unawaited(_steer(turn));
+      return;
+    }
     final queued = _active != null || _queue.isNotEmpty;
     if (turn.now && _active != null) {
       _queue.removeWhere((item) => item.id == turn.id);
@@ -595,6 +831,36 @@ class PiKernel
       emit(QueueReordered(nextSeq, [for (final item in _queue) item.id]));
     }
     unawaited(_pump());
+  }
+
+  Future<void> _steer(KernelTurn turn) async {
+    emit(ItemUpserted(nextSeq, turn.id, _userItem(turn)));
+    try {
+      await _ensureStarted();
+      if (_active == null) {
+        _queue.add(turn);
+        unawaited(_pump());
+        return;
+      }
+      final result = await _request('prompt', {
+        'message': [
+          turn.text,
+          ...turn.notes,
+        ].where((part) => part.trim().isNotEmpty).join('\n\n'),
+        'images': [
+          for (final image in turn.images)
+            {
+              'type': 'image',
+              'data': base64Encode(image.bytes),
+              'mimeType': image.mediaType,
+            },
+        ],
+        'streamingBehavior': 'steer',
+      }, null);
+      if (result['disposition'] == 'handled') _markWithoutNativeEntry(turn.id);
+    } on Object catch (error) {
+      _notice('Pi: $error', NoticeKind.error);
+    }
   }
 
   Future<void> _pump() async {
@@ -611,6 +877,7 @@ class PiKernel
         _active = turn;
         _turnStarted = DateTime.now();
         _turnUsage = null;
+        _turnPlanText = '';
         emit(TurnStarted(nextSeq, turn.id));
         emit(ItemUpserted(nextSeq, turn.id, _userItem(turn)));
         try {
@@ -802,27 +1069,13 @@ class PiKernel
 
   List<Map<String, Object?>> _activeBranch(Map<String, Object?> data) {
     final raw = data['entries'];
-    final leaf = data['leafId'];
-    if (raw is! List || leaf is! String) return const [];
+    if (raw is! List) return const [];
     // get_entries also contains abandoned branches: only the leaf's ancestry
     // is the conversation Pi will send to the model.
-    final entries = <String, Map<String, Object?>>{};
-    for (final entry in raw.whereType<Map>()) {
-      final id = entry['id'];
-      if (id is String) entries[id] = entry.cast<String, Object?>();
-    }
-    final branch = <Map<String, Object?>>[];
-    final seen = <String>{};
-    String? current = leaf;
-    while (current != null && seen.add(current)) {
-      final entry = entries[current];
-      if (entry == null) return const [];
-      branch.add(entry);
-      final parent = entry['parentId'];
-      current = parent is String ? parent : null;
-    }
-    if (current != null) return const [];
-    return branch.reversed.toList();
+    return piActiveBranch(
+      raw.whereType<Map>().map((entry) => entry.cast<String, Object?>()),
+      leafId: data['leafId'] is String ? data['leafId'] as String : null,
+    );
   }
 
   bool _isUserEntry(Map<String, Object?> entry) {
@@ -873,6 +1126,24 @@ class PiKernel
         finishedAt: DateTime.now(),
       ),
     );
+    if (_launchedMode == 'plan' &&
+        !interrupted &&
+        _turnPlanText.trim().isNotEmpty) {
+      final text = _turnPlanText.trim();
+      final id = 'pi-plan-${turn.id}';
+      final plan = PlanItem(
+        path: '',
+        round: ++_planRounds,
+        title: PlanItem.titleOf(text),
+        text: text,
+        status: PlanStatus.awaiting,
+        writes: 1,
+      );
+      _awaitingPlan = plan;
+      _awaitingPlanId = id;
+      emit(ItemUpserted(nextSeq, id, plan));
+    }
+    _turnPlanText = '';
     _turnUsage = null;
     if (_switchesDirty && _active == null) unawaited(_restart());
     unawaited(_pump());
@@ -918,6 +1189,7 @@ class PiKernel
         final raw = message['message'];
         if (raw is Map && raw['role'] == 'assistant') {
           _assistantMessages++;
+          _messageStartedAt = DateTime.now();
         }
       case 'message_update':
         _messageUpdate(message);
@@ -1056,6 +1328,15 @@ class PiKernel
   void _messageEnd(Map<String, Object?> message) {
     final raw = message['message'];
     if (raw is! Map || raw['role'] != 'assistant') return;
+    _recordUsage(raw);
+    if (_launchedMode == 'plan' && raw['content'] is List) {
+      _turnPlanText = [
+        if (_turnPlanText.isNotEmpty) _turnPlanText,
+        for (final part in raw['content'] as List)
+          if (part is Map && part['type'] == 'text' && part['text'] is String)
+            part['text'] as String,
+      ].where((text) => text.isNotEmpty).join('\n\n');
+    }
     _turnUsage = TurnUsage.merge(_turnUsage, _usage(raw['usage']));
     _reportUsage(raw['usage']);
     if (raw['stopReason'] == 'error') {
@@ -1070,6 +1351,7 @@ class PiKernel
     final id = '${event['toolCallId']}';
     _tools[id] = event;
     _toolStarted[id] = DateTime.now();
+    _trackAgentTask(id, event);
     emit(ItemUpserted(nextSeq, id, _toolItem(id, event, running: true)));
   }
 
@@ -1096,6 +1378,7 @@ class PiKernel
     _tools.remove(id);
     _toolStarted.remove(id);
     emit(ItemUpserted(nextSeq, id, _toolItem(id, tool, isError: isError)));
+    _completeAgentTask(id, tool, isError: isError);
     if (!isError) {
       _reportFileEdit(id, tool);
       _trackBackgroundTask(id, tool);
@@ -1180,6 +1463,68 @@ class PiKernel
         original: before,
       ),
     );
+  }
+
+  bool _isAgentTool(String name) {
+    final normalized = name.toLowerCase();
+    return normalized == 'subagent' ||
+        normalized == 'task' ||
+        normalized.endsWith('__subagent');
+  }
+
+  String _agentDescription(Map<String, Object?> args) {
+    final task = args['task'];
+    if (task is String && task.trim().isNotEmpty) return task.trim();
+    final tasks = args['tasks'];
+    if (tasks is List && tasks.isNotEmpty) {
+      return '${tasks.length} parallel subagents';
+    }
+    final chain = args['chain'];
+    if (chain is List && chain.isNotEmpty) {
+      return '${chain.length}-step subagent chain';
+    }
+    final agent = args['agent'];
+    return agent is String && agent.isNotEmpty ? 'Subagent $agent' : 'Subagent';
+  }
+
+  void _trackAgentTask(String toolCallId, Map<String, Object?> event) {
+    final name = '${event['toolName'] ?? ''}';
+    if (!_isAgentTool(name)) return;
+    final rawArgs = event['args'];
+    final args = rawArgs is Map
+        ? rawArgs.cast<String, Object?>()
+        : const <String, Object?>{};
+    _tasks[toolCallId] = KernelTask(
+      id: toolCallId,
+      description: _agentDescription(args),
+      kind: KernelTaskKind.agent,
+      status: CommandStatus.running,
+      startedAt: _toolStarted[toolCallId] ?? DateTime.now(),
+      toolUseId: toolCallId,
+      background: false,
+      stoppable: false,
+      summary: 'Running',
+    );
+    _reportTasks();
+  }
+
+  void _completeAgentTask(
+    String toolCallId,
+    Map<String, Object?> event, {
+    required bool isError,
+  }) {
+    final task = _tasks[toolCallId];
+    if (task == null || task.kind != KernelTaskKind.agent) return;
+    final output = _toolOutput(event['result']).replaceAll('\n', ' ').trim();
+    final summary = output.length > 200
+        ? '${output.substring(0, 199)}…'
+        : output;
+    _tasks[toolCallId] = task.copyWith(
+      status: isError ? CommandStatus.failed : CommandStatus.succeeded,
+      summary: summary.isEmpty ? (isError ? 'Failed' : 'Completed') : summary,
+      stoppable: false,
+    );
+    _reportTasks();
   }
 
   void _trackBackgroundTask(String toolCallId, Map<String, Object?> event) {
@@ -1371,8 +1716,10 @@ class PiKernel
 
   @override
   void moveToBackground(String toolUseId) {
-    // Pi's background tool returns immediately and is already detached from
-    // the turn. Ordinary bash calls cannot be detached after they started.
+    final task = _tasks[toolUseId];
+    if (task == null || task.kind != KernelTaskKind.agent) return;
+    _tasks[toolUseId] = task.copyWith(background: true);
+    _reportTasks();
   }
 
   void _failTasks() {

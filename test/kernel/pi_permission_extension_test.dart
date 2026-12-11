@@ -13,6 +13,14 @@ void main() {
     expect(source, contains('exposure: "direct"'));
   });
 
+  test('projects plan mode into the Pi extension', () {
+    final source = piExtensionSource(planMode: true);
+
+    expect(source, contains('const BAOCODE_PLAN_MODE = true;'));
+    expect(source, contains('is not allowed in plan mode.'));
+    expect(source, contains('You are in BaoCode plan mode.'));
+  });
+
   test('projects disabled skills, servers and tools into the extension', () {
     final source = piExtensionSource(
       switches: const ExtensionSwitches(

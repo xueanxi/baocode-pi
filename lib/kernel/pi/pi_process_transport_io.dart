@@ -74,6 +74,11 @@ class PiProcessTransport implements PiTransport, PiTaskHost {
         mcpUrl: launch.mcpUrl,
         switches: launch.switches,
         readablePaths: launch.readablePaths,
+        additionalDirectories: launch.additionalDirectories,
+        toolAllowlist: piWorkspaceTools(launch),
+        allowedTools: piAllowedTools(launch.allowedTools),
+        approvesAll: launch.approvesAll,
+        planMode: launch.planMode,
       ),
       flush: true,
     );
@@ -97,9 +102,7 @@ class PiProcessTransport implements PiTransport, PiTaskHost {
         ...certificates,
       });
       final args = <String>[
-        '--mode',
-        'rpc',
-        if (launch.sessionPath case final session?) ...['--session', session],
+        ...piLaunchArguments(launch),
         '--extension',
         extension.path,
       ];

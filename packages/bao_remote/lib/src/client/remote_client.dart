@@ -967,6 +967,22 @@ class RemoteClient {
       if (entry is Map) entry.cast<String, Object?>(),
   ];
 
+  Future<String> piFork({
+    required String path,
+    required String cwd,
+    required String into,
+    required List<Map<String, Object?>> branch,
+    String? before,
+    required String title,
+  }) => _call(RemoteProtocol.piFork, {
+    'path': path,
+    'cwd': cwd,
+    'into': into,
+    'branch': branch,
+    'before': ?before,
+    'title': title,
+  });
+
   Future<void> piDelete(String id) =>
       _call(RemoteProtocol.piDelete, {'id': id});
 

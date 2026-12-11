@@ -122,15 +122,16 @@ class RemotePiTransport implements PiTransport, PiTaskHost {
     final forwarded = await PortForwards.instance.remoteEnvironment(host.host);
     final process = await client.piStart(
       cwd: RemoteLocation.pathOf(launch.cwd),
-      arguments: [
-        '--mode',
-        'rpc',
-        if (launch.sessionPath case final session?) ...['--session', session],
-      ],
+      arguments: piLaunchArguments(launch),
       extension: piExtensionSource(
         mcpUrl: launch.mcpUrl,
         switches: launch.switches,
         readablePaths: launch.readablePaths,
+        additionalDirectories: launch.additionalDirectories,
+        toolAllowlist: piWorkspaceTools(launch),
+        allowedTools: piAllowedTools(launch.allowedTools),
+        approvesAll: launch.approvesAll,
+        planMode: launch.planMode,
       ),
       permissionMode: launch.permissionMode.launchValue,
       environment: {...proxy, ...forwarded},

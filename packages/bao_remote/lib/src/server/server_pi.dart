@@ -139,6 +139,71 @@ class ServerPi {
     return entries;
   }
 
+  Future<String> fork({
+    required String path,
+    required String cwd,
+    required String into,
+    required List<Map<String, Object?>> branch,
+    String? before,
+    required String title,
+  }) async {
+    final root = await _sessionRoot();
+    final rootPath = p.normalize(await root.resolveSymbolicLinks());
+    final source = File(path);
+    final resolved = p.normalize(await source.resolveSymbolicLinks());
+    if (resolved != rootPath && !p.isWithin(rootPath, resolved)) {
+      throw const FileSystemException(
+        'Pi session is outside the session directory',
+      );
+    }
+    final cut = before == null
+        ? branch.length
+        : branch.indexWhere((entry) => entry['id'] == before);
+    if (before != null && cut < 0) {
+      throw ArgumentError('The fork point is not on the active branch');
+    }
+    final kept = branch.sublist(0, cut);
+    final now = DateTime.now().toUtc();
+    final file = File(
+      p.join(
+        source.parent.path,
+        '${now.toIso8601String().replaceAll(':', '-')}_$into.jsonl',
+      ),
+    );
+    final sink = file.openWrite();
+    try {
+      sink.writeln(
+        jsonEncode({
+          'type': 'session',
+          'version': 3,
+          'id': into,
+          'timestamp': now.toIso8601String(),
+          'cwd': cwd,
+          'parentSession': source.path,
+        }),
+      );
+      for (final entry in kept) {
+        sink.writeln(jsonEncode(entry));
+      }
+      sink.writeln(
+        jsonEncode({
+          'type': 'session_info',
+          'id': into.length <= 8 ? into : into.substring(0, 8),
+          'parentId': kept.isEmpty ? null : kept.last['id'],
+          'timestamp': now.toIso8601String(),
+          'name': title,
+        }),
+      );
+      await sink.flush();
+    } on Object {
+      await sink.close();
+      if (await file.exists()) await file.delete();
+      rethrow;
+    }
+    await sink.close();
+    return file.path;
+  }
+
   Future<void> delete(String id) async {
     final root = await _sessionRoot();
     if (!await root.exists()) return;

@@ -87,19 +87,38 @@ export default async function baocodePermissions(pi: ExtensionAPI) {
     }
   }
 
-  async function insideWorkspace(file: string, cwd: string) {
-    try {
-      const root = await fs.realpath(cwd);
-      const target = await fs.realpath(path.resolve(cwd, file));
-      const relative = path.relative(root, target);
-      return (
-        relative !== "" &&
-        !relative.startsWith("..") &&
-        !path.isAbsolute(relative)
-      );
-    } catch {
-      return false;
+  async function resolveTarget(file: string, cwd: string) {
+    const absolute = path.resolve(cwd, file);
+    const missing: string[] = [];
+    let current = absolute;
+    while (true) {
+      try {
+        const real = await fs.realpath(current);
+        return path.join(real, ...missing.reverse());
+      } catch {
+        const parent = path.dirname(current);
+        if (parent === current) return absolute;
+        missing.push(path.basename(current));
+        current = parent;
+      }
     }
+  }
+
+  async function insideWorkspace(file: string, cwd: string) {
+    const roots = [cwd, ...BAOCODE_WORKSPACE_DIRS];
+    for (const rootPath of roots) {
+      try {
+        const root = await fs.realpath(rootPath);
+        const target = await resolveTarget(file, cwd);
+        const relative = path.relative(root, target);
+        if (
+          relative === "" ||
+          (!relative.startsWith("..") && !path.isAbsolute(relative))
+        )
+          return true;
+      } catch {}
+    }
+    return false;
   }
 
   pi.on("tool_call", async (event, ctx) => {
@@ -107,7 +126,14 @@ export default async function baocodePermissions(pi: ExtensionAPI) {
     const mode = process.env.BAOCODE_PI_PERMISSION;
     const disabled = disabledTool(event.toolName);
     if (disabled) return { block: true, reason: disabled };
-    if (mode === "full-access") return;
+    if (
+      BAOCODE_PLAN_MODE &&
+      !(READ_ONLY.has(event.toolName) && builtin(event.toolName))
+    )
+      return { block: true, reason: event.toolName + " is not allowed in plan mode." };
+    if (!workspaceToolAllowed(event.toolName))
+      return { block: true, reason: event.toolName + " is not allowed by this workspace." };
+    if (mode === "full-access" || BAOCODE_APPROVES_ALL) return;
     if (mode === "read-only") {
       if (!(READ_ONLY.has(event.toolName) && builtin(event.toolName)))
         return { block: true, reason: event.toolName + " is not allowed in a read-only auxiliary task." };
@@ -116,6 +142,7 @@ export default async function baocodePermissions(pi: ExtensionAPI) {
       return;
     }
     if (READ_ONLY.has(event.toolName) && builtin(event.toolName)) return;
+    if (allowedTool(event.toolName, event.input)) return;
 
     const input = event.input as { path?: unknown } | null;
     if (
@@ -326,8 +353,13 @@ export default async function baocodePermissions(pi: ExtensionAPI) {
 
   try {
     pi.on("before_agent_start", (event) => {
-      const note =
-        "For long-running commands such as dev servers, watchers, or jobs that must outlive the current turn, use baocode_background_bash instead of bash. It returns immediately and BaoCode displays a stoppable background task with its output.";
+      const notes = [
+        "For long-running commands such as dev servers, watchers, or jobs that must outlive the current turn, use baocode_background_bash instead of bash. It returns immediately and BaoCode displays a stoppable background task with its output.",
+      ];
+      const planNote =
+        "You are in BaoCode plan mode. Explore and analyze, but do not modify files or run mutating commands. Finish with a concrete implementation plan in Markdown so the user can approve it before building.";
+      if (BAOCODE_PLAN_MODE) notes.push(planNote);
+      const note = notes.join("\n\n");
       const sections = event.systemPromptOptions?.sections;
       if (
         sections &&
@@ -335,6 +367,7 @@ export default async function baocodePermissions(pi: ExtensionAPI) {
         event.systemPromptOptions?.forceSystemPrompt === undefined
       ) {
         sections.baocode_background_tasks = note;
+        if (BAOCODE_PLAN_MODE) sections.baocode_plan_mode = planNote;
         return;
       }
       return { systemPrompt: event.systemPrompt + "\n\n" + note };
@@ -342,6 +375,7 @@ export default async function baocodePermissions(pi: ExtensionAPI) {
   } catch (error) {
     console.error("BaoCode background guidance hook failed to register", error);
   }
+  // BAOCODE_PLAN_POLICY
   // BAOCODE_MCP_REGISTRATION
   // BAOCODE_SWITCH_POLICY
   // BAOCODE_SWITCH_INPUT
@@ -405,6 +439,61 @@ String _piSwitchPolicy(ExtensionSwitches switches, List<String> readablePaths) {
 ''';
 }
 
+String _piWorkspacePolicy({
+  required List<String> additionalDirectories,
+  required List<String>? toolAllowlist,
+  required List<String> allowedTools,
+  required bool approvesAll,
+  required bool planMode,
+}) =>
+    '''
+  const BAOCODE_WORKSPACE_DIRS = ${jsonEncode(additionalDirectories)} as string[];
+  const BAOCODE_TOOL_ALLOWLIST = ${jsonEncode(toolAllowlist)} as string[] | null;
+  const BAOCODE_ALLOWED_TOOLS = ${jsonEncode(allowedTools)} as string[];
+  const BAOCODE_APPROVES_ALL = ${approvesAll ? 'true' : 'false'};
+  const BAOCODE_PLAN_MODE = ${planMode ? 'true' : 'false'};
+
+  function matchesTool(pattern: string, name: string): boolean {
+    const needle = pattern.toLowerCase();
+    const haystack = name.toLowerCase();
+    if (!needle.includes("*")) return needle === haystack;
+    const parts = needle.split("*");
+    if (!haystack.startsWith(parts[0])) return false;
+    let offset = parts[0].length;
+    for (var i = 1; i < parts.length - 1; i++) {
+      const found = haystack.indexOf(parts[i], offset);
+      if (found < 0) return false;
+      offset = found + parts[i].length;
+    }
+    return haystack.slice(offset).endsWith(parts[parts.length - 1]);
+  }
+
+  function workspaceToolAllowed(name: string): boolean {
+    return BAOCODE_TOOL_ALLOWLIST === null || BAOCODE_TOOL_ALLOWLIST.some((pattern) => matchesTool(pattern, name));
+  }
+
+  function allowedTool(name: string, input: unknown): boolean {
+    return BAOCODE_ALLOWED_TOOLS.some((rule) => {
+      const open = rule.indexOf("(");
+      if (open < 1 || !rule.endsWith(")"))
+        return matchesTool(rule, name);
+      if (!matchesTool(rule.slice(0, open), name)) return false;
+      if (name.toLowerCase() !== "bash" && name.toLowerCase() !== "powershell")
+        return false;
+      const args = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
+      const command = args.command;
+      if (typeof command !== "string") return false;
+      const prefix = rule.slice(open + 1, -1).trim();
+      if (prefix.endsWith(":*")) {
+        const base = prefix.slice(0, -2);
+        const commandText = command.trim();
+        return commandText === base || commandText.startsWith(base + " ");
+      }
+      return command.trim() === prefix;
+    });
+  }
+''';
+
 /// The temporary file name used for [piPermissionExtension].
 const piPermissionExtensionName = 'baocode-pi-permissions.ts';
 
@@ -413,11 +502,23 @@ String piExtensionSource({
   String? mcpUrl,
   ExtensionSwitches switches = ExtensionSwitches.none,
   List<String> readablePaths = const [],
+  List<String> additionalDirectories = const [],
+  List<String>? toolAllowlist,
+  List<String> allowedTools = const [],
+  bool approvesAll = false,
+  bool planMode = false,
 }) {
   var source = piPermissionExtension
       .replaceFirst(
         '  // BAOCODE_SWITCH_POLICY',
-        _piSwitchPolicy(switches, readablePaths),
+        _piSwitchPolicy(switches, readablePaths) +
+            _piWorkspacePolicy(
+              additionalDirectories: additionalDirectories,
+              toolAllowlist: toolAllowlist,
+              allowedTools: allowedTools,
+              approvesAll: approvesAll,
+              planMode: planMode,
+            ),
       )
       .replaceFirst(
         '  // BAOCODE_SWITCH_INPUT',

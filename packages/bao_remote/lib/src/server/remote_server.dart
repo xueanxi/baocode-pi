@@ -580,6 +580,20 @@ class RemoteServer {
         _pi.read(paramsOf(params)['path'] as String);
     handlers[RemoteProtocol.piDelete] = (params, _) =>
         _pi.delete(paramsOf(params)['id'] as String);
+    handlers[RemoteProtocol.piFork] = (params, _) {
+      final args = paramsOf(params);
+      return _pi.fork(
+        path: args['path'] as String,
+        cwd: args['cwd'] as String,
+        into: args['into'] as String,
+        branch: [
+          for (final entry in args['branch'] as List? ?? const [])
+            if (entry is Map) entry.cast<String, Object?>(),
+        ],
+        before: args['before'] as String?,
+        title: args['title'] as String,
+      );
+    };
   }
 
   ClaudeSessions get _sessions =>

@@ -21,6 +21,8 @@ import 'package:baocode/kernel/pi/pi_history.dart';
 import 'package:baocode/kernel/pi/pi_kernel.dart';
 import 'package:baocode/kernel/pi/pi_session_catalog_io.dart';
 import 'package:baocode/kernel/pi/pi_transport.dart';
+import 'package:baocode/kernel/queued_messages.dart';
+import 'package:baocode/usage/usage_ledger.dart';
 import 'package:baocode/workspace/preference_store.dart';
 import 'package:baocode/workspace/workspace.dart';
 import 'package:baocode/theme/app_theme.dart';
@@ -243,6 +245,87 @@ void main() {
     expect(launches.single.switches.disabledSkills, {'review'});
     expect(launches.single.switches.toolEnabled('baocode', 'browser'), isFalse);
   });
+
+  test('passes the current KernelWorkspace policy to Pi', () async {
+    kernel.dispose();
+    kernel = PiKernel(
+      _descriptor,
+      KernelContext(
+        cwd: '/project',
+        workspace: () => const KernelWorkspace(
+          folders: ['/project/one'],
+          reaches: ['/shared'],
+          instructions: 'Follow the workspace rules.',
+          ownPrompt: true,
+          tools: ['Read', 'Bash'],
+          userServers: true,
+          allowedTools: ['Read'],
+          approvesAll: true,
+        ),
+      ),
+      start: (launch) async {
+        launches.add(launch);
+        return server;
+      },
+    );
+    kernel.events.listen(events.add);
+
+    await ready();
+
+    final launch = launches.single;
+    expect(launch.additionalDirectories, ['/project/one', '/shared']);
+    expect(launch.instructions, 'Follow the workspace rules.');
+    expect(launch.ownPrompt, isTrue);
+    expect(launch.tools, ['Read', 'Bash']);
+    expect(launch.userServers, isTrue);
+    expect(launch.allowedTools, ['Read']);
+    expect(launch.approvesAll, isTrue);
+  });
+
+  test(
+    'steers messages during a turn when the workspace requires it',
+    () async {
+      kernel.dispose();
+      kernel = PiKernel(
+        _descriptor,
+        KernelContext(
+          cwd: '/project',
+          workspace: () => const KernelWorkspace(
+            folders: [],
+            queuedMessages: QueuedMessages.duringTurn,
+          ),
+        ),
+        start: (launch) async {
+          launches.add(launch);
+          return server;
+        },
+      );
+      kernel.events.listen(events.add);
+      await ready();
+
+      kernel.send(const KernelTurn(id: 't1', text: 'first'));
+      await pumpEventQueue();
+      kernel.send(const KernelTurn(id: 't2', text: 'while working'));
+      await pumpEventQueue();
+
+      final prompts = server.written
+          .where((m) => m['type'] == 'prompt')
+          .toList();
+      expect(prompts, hasLength(2));
+      expect(prompts.last['message'], 'while working');
+      expect(prompts.last['streamingBehavior'], 'steer');
+      expect(
+        events
+            .whereType<ItemUpserted>()
+            .singleWhere((event) => event.id == 't2')
+            .item,
+        isA<UserMessageItem>().having((item) => item.queued, 'queued', isFalse),
+      );
+
+      server.emit({'type': 'agent_settled'});
+      await pumpEventQueue();
+    },
+  );
 
   test('restarts an idle Pi session when extension switches change', () async {
     kernel.dispose();
@@ -581,6 +664,49 @@ void main() {
     expect(events.whereType<TurnEnded>().single.interrupted, isFalse);
   });
 
+  test('records each Pi model request in the session usage ledger', () async {
+    final previous = UsageLedger.current;
+    final ledger = UsageLedger.current = UsageLedger(MemoryUsageStorage());
+    addTearDown(() => UsageLedger.current = previous);
+    await ready();
+
+    kernel.send(const KernelTurn(id: 'usage-turn', text: 'Count this'));
+    await pumpEventQueue();
+    server.emit({
+      'type': 'message_start',
+      'message': {'role': 'assistant'},
+    });
+    server.emit({
+      'type': 'message_end',
+      'message': {
+        'role': 'assistant',
+        'provider': 'openai',
+        'model': 'gpt-test',
+        'stopReason': 'stop',
+        'usage': {
+          'input': 100,
+          'output': 20,
+          'cacheRead': 30,
+          'cacheWrite': 10,
+          'totalTokens': 160,
+          'cost': {'total': 0.25},
+        },
+      },
+    });
+    server.emit({'type': 'agent_settled'});
+    await pumpEventQueue();
+
+    final calls = await ledger.ofSession('session-1');
+    expect(calls, hasLength(1));
+    expect(calls.single.model, 'gpt-test');
+    expect(calls.single.prompt, 140);
+    expect(calls.single.output, 20);
+    expect(calls.single.promptId, 'usage-turn');
+    final stats = events.whereType<StatsReported>().last.stats;
+    expect(stats.costUsd, 0.25);
+    expect(kernel, isA<ReportsUsage>());
+  });
+
   test('tracks Pi background tasks, streams output and stops them', () async {
     await ready();
     kernel.send(const KernelTurn(id: 't1', text: 'start a server'));
@@ -632,6 +758,45 @@ void main() {
     expect(terminal.background, isTrue);
     expect(terminal.output, 'server ready\n');
     expect(terminal.status, CommandStatus.succeeded);
+  });
+
+  test('tracks Pi subagents as agent tasks in the task panel', () async {
+    await ready();
+    kernel.send(const KernelTurn(id: 'agent-turn', text: 'Delegate this'));
+    await pumpEventQueue();
+    server.emit({
+      'type': 'tool_execution_start',
+      'toolCallId': 'subagent-1',
+      'toolName': 'subagent',
+      'args': {'agent': 'scout', 'task': 'Find the authentication code'},
+    });
+
+    var task = events.whereType<TasksReported>().last.tasks.single;
+    expect(task.kind, KernelTaskKind.agent);
+    expect(task.status, CommandStatus.running);
+    expect(task.description, 'Find the authentication code');
+    expect(task.stoppable, isFalse);
+    final card = events.whereType<ItemUpserted>().last.item as ToolCallItem;
+    expect(card.kind, ToolKind.agent);
+
+    kernel.moveToBackground('subagent-1');
+    task = events.whereType<TasksReported>().last.tasks.single;
+    expect(task.background, isTrue);
+
+    server.emit({
+      'type': 'tool_execution_end',
+      'toolCallId': 'subagent-1',
+      'toolName': 'subagent',
+      'result': {
+        'content': [
+          {'type': 'text', 'text': 'Found auth.dart'},
+        ],
+      },
+      'isError': false,
+    });
+    task = events.whereType<TasksReported>().last.tasks.single;
+    expect(task.status, CommandStatus.succeeded);
+    expect(task.summary, 'Found auth.dart');
   });
 
   test('marks background tasks failed when Pi exits', () async {
@@ -959,6 +1124,18 @@ void main() {
     'loads native history and passes the session file when resuming',
     () async {
       server = _FakePi();
+      server.entries.add({
+        'id': 'old',
+        'type': 'message',
+        'parentId': 'root',
+        'message': {
+          'role': 'user',
+          'content': [
+            {'type': 'text', 'text': 'Earlier question'},
+          ],
+        },
+      });
+      server.setLeaf('old');
       kernel.dispose();
       kernel = PiKernel(
         _descriptor,
@@ -990,6 +1167,279 @@ void main() {
         (history.items.single.$2 as UserMessageItem).text,
         'Earlier question',
       );
+    },
+  );
+
+  test('restores only the active Pi branch after a rewind', () async {
+    server = _FakePi();
+    server.entries.addAll([
+      {
+        'id': 'u1',
+        'type': 'message',
+        'parentId': 'root',
+        'message': {
+          'role': 'user',
+          'content': [
+            {'type': 'text', 'text': 'first'},
+          ],
+        },
+      },
+      {
+        'id': 'u2',
+        'type': 'message',
+        'parentId': 'u1',
+        'message': {
+          'role': 'user',
+          'content': [
+            {'type': 'text', 'text': 'abandoned'},
+          ],
+        },
+      },
+      {
+        'id': 'u3',
+        'type': 'message',
+        'parentId': 'u1',
+        'message': {
+          'role': 'user',
+          'content': [
+            {'type': 'text', 'text': 'replacement'},
+          ],
+        },
+      },
+    ]);
+    server.setLeaf('u3');
+    kernel.dispose();
+    kernel = PiKernel(
+      _descriptor,
+      KernelContext(
+        cwd: '/project',
+        resume: SessionRecord(
+          id: 'session-1',
+          title: 'Earlier',
+          updatedAt: DateTime(2026),
+          cwd: '/project',
+          path: '/sessions/session-1.jsonl',
+        ),
+      ),
+      start: (launch) async {
+        launches.add(launch);
+        return server;
+      },
+      readHistory: (_) async => [
+        (id: 'u1', item: const UserMessageItem(text: 'first')),
+        (id: 'u2', item: const UserMessageItem(text: 'abandoned')),
+        (id: 'u3', item: const UserMessageItem(text: 'replacement')),
+      ],
+    );
+    events = [];
+    kernel.events.listen(events.add);
+
+    await ready();
+
+    final history = events.whereType<HistoryPrepended>().single;
+    expect(history.items.map((item) => item.$1), ['u1', 'u3']);
+    expect(history.items.map((item) => (item.$2 as UserMessageItem).text), [
+      'first',
+      'replacement',
+    ]);
+  });
+
+  test('starts Pi in plan mode and emits an approvable plan', () async {
+    server = _FakePi();
+    final building = _FakePi();
+    kernel.dispose();
+    kernel = PiKernel(
+      _descriptor,
+      KernelContext(
+        cwd: '/project',
+        settings: {KernelChoiceKind.mode.name: 'plan'},
+      ),
+      start: (launch) async {
+        launches.add(launch);
+        return launches.length == 1 ? server : building;
+      },
+    );
+    events = [];
+    kernel.events.listen(events.add);
+
+    await ready();
+    final pi = kernel;
+    expect(pi.mode.selected, 'plan');
+    expect(launches.single.planMode, isTrue);
+
+    kernel.send(const KernelTurn(id: 'plan-turn', text: 'Plan the change'));
+    await pumpEventQueue();
+    server.emit({
+      'type': 'message_end',
+      'message': {
+        'role': 'assistant',
+        'content': [
+          {'type': 'text', 'text': '# Implementation plan\n1. Add the adapter'},
+        ],
+      },
+    });
+    server.emit({'type': 'agent_settled'});
+    await pumpEventQueue();
+
+    final plan = events
+        .whereType<ItemUpserted>()
+        .map((event) => event.item)
+        .whereType<PlanItem>()
+        .single;
+    expect(plan.status, PlanStatus.awaiting);
+    expect(plan.title, 'Implementation plan');
+
+    pi.startBuilding();
+    await pumpEventQueue();
+    expect(pi.mode.selected, 'agent');
+    expect(launches, hasLength(2));
+    expect(launches.last.planMode, isFalse);
+    final approved = events
+        .whereType<ItemUpserted>()
+        .map((event) => event.item)
+        .whereType<PlanItem>()
+        .last;
+    expect(approved.status, PlanStatus.approved);
+    expect(approved.round, plan.round);
+
+    kernel.send(const KernelTurn(id: 'build-turn', text: 'Build it'));
+    await pumpEventQueue();
+    final prompt = building.written.lastWhere(
+      (message) => message['type'] == 'prompt',
+    );
+    expect('${prompt['message']}', contains('approved the plan'));
+  });
+
+  test('forks the active Pi branch at a user message', () async {
+    server = _FakePi();
+    server.entries.addAll([
+      {
+        'id': 'u1',
+        'type': 'message',
+        'parentId': 'root',
+        'message': {
+          'role': 'user',
+          'content': [
+            {'type': 'text', 'text': 'first'},
+          ],
+        },
+      },
+      {
+        'id': 'u2',
+        'type': 'message',
+        'parentId': 'u1',
+        'message': {
+          'role': 'user',
+          'content': [
+            {'type': 'text', 'text': 'second'},
+          ],
+        },
+      },
+    ]);
+    server.setLeaf('u2');
+    Map<String, Object?>? captured;
+    kernel.dispose();
+    kernel = PiKernel(
+      _descriptor,
+      KernelContext(cwd: '/project'),
+      start: (launch) async {
+        launches.add(launch);
+        return server;
+      },
+      forkSession:
+          ({
+            required cwd,
+            required session,
+            required into,
+            required branch,
+            before,
+            required title,
+          }) async {
+            captured = {
+              'cwd': cwd,
+              'session': session,
+              'into': into,
+              'branch': branch,
+              'before': before,
+              'title': title,
+            };
+            return '/sessions/forked.jsonl';
+          },
+    );
+    events = [];
+    kernel.events.listen(events.add);
+
+    await ready();
+    expect(kernel.canFork, isTrue);
+    final forked = await kernel.fork(before: 'u2', title: 'Copy');
+
+    expect(forked?.path, '/sessions/forked.jsonl');
+    expect(forked?.title, 'Copy');
+    expect(captured?['before'], 'u2');
+    expect(captured?['title'], 'Copy');
+    expect(
+      (captured?['branch'] as List<Map<String, Object?>>).map(
+        (entry) => entry['id'],
+      ),
+      ['root', 'u1', 'u2'],
+    );
+  });
+
+  test(
+    'edited message survives rewind, resend and restart without its old branch',
+    () async {
+      await ready();
+      kernel.send(const KernelTurn(id: 'original', text: 'Original question'));
+      await pumpEventQueue();
+      server.emit({'type': 'agent_settled'});
+      await pumpEventQueue();
+
+      expect(
+        await kernel.rewind(itemId: 'original', index: 0, turns: 1),
+        isTrue,
+      );
+      kernel.send(const KernelTurn(id: 'edited', text: 'Edited question'));
+      await pumpEventQueue();
+      server.emit({'type': 'agent_settled'});
+      await pumpEventQueue();
+
+      final nativeEntries = server.entries
+          .map((entry) => Map.of(entry))
+          .toList();
+      kernel.dispose();
+      server = _FakePi()
+        ..entries.addAll(nativeEntries)
+        ..setLeaf('pi-user-2');
+      kernel = PiKernel(
+        _descriptor,
+        KernelContext(
+          cwd: '/project',
+          resume: SessionRecord(
+            id: 'session-1',
+            title: 'Edited conversation',
+            updatedAt: DateTime(2026),
+            cwd: '/project',
+            path: '/sessions/session-1.jsonl',
+          ),
+        ),
+        start: (launch) async {
+          launches.add(launch);
+          return server;
+        },
+        readHistory: (_) async => decodePiHistory([
+          for (final entry in server.entries) jsonEncode(entry),
+        ]),
+      );
+      events = [];
+      kernel.events.listen(events.add);
+
+      await ready();
+
+      final history = events.whereType<HistoryPrepended>().single;
+      expect(history.items.map((item) => (item.$2 as UserMessageItem).text), [
+        'Edited question',
+      ]);
+      expect(launches.last.sessionPath, '/sessions/session-1.jsonl');
     },
   );
 
@@ -1200,6 +1650,8 @@ class _FakePi implements PiTransport, PiTaskHost {
   Stream<Map<String, Object?>> get messages => _out.stream;
 
   void emit(Map<String, Object?> message) => _out.add(message);
+
+  void setLeaf(String id) => _leaf = id;
 
   void _respond(String id, String type, Map<String, Object?> data) => emit({
     'id': id,

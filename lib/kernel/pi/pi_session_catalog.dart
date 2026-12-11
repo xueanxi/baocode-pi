@@ -12,10 +12,18 @@ import 'pi_session_catalog_stub.dart'
 
 typedef PiHistoryReader = Future<List<PiHistoryRecord>> Function(SessionRecord);
 typedef PiRemoteConnect = Future<RemoteClient> Function(String host);
+typedef PiForkSession = Future<String> Function({
+  required String cwd,
+  required SessionRecord session,
+  required String into,
+  required List<Map<String, Object?>> branch,
+  String? before,
+  required String title,
+});
 
 /// Pi keeps one JSONL file per conversation. Local files are read directly;
 /// remote projects use the host's Pi session RPCs.
-class PiCatalog implements SessionCatalog, DeletesSessionIn {
+class PiCatalog implements SessionCatalog, MovesSessions, DeletesSessionIn {
   PiCatalog({platform.PiSessionStorage? storage, PiRemoteConnect? connect})
     : _storage = storage ?? platform.PiSessionStorage(),
       _connect = connect ?? _defaultConnect;
@@ -75,6 +83,15 @@ class PiCatalog implements SessionCatalog, DeletesSessionIn {
   }
 
   @override
+  Future<int> moveSessions(String from, String to) {
+    if (RemoteLocation.hostOf(from) != null ||
+        RemoteLocation.hostOf(to) != null) {
+      throw UnsupportedError('Pi sessions are only moved on this machine');
+    }
+    return _storage.moveSessions(from, to);
+  }
+
+  @override
   Future<void> delete(String id) => _delete(id, _hostOf[id]);
 
   @override
@@ -99,4 +116,40 @@ Future<List<PiHistoryRecord>> readPiHistory(SessionRecord session) async {
     ]);
   }
   return platform.readPiHistory(session);
+}
+
+/// Copies the authoritative active branch into a new Pi session file. The
+/// running RPC supplies [branch] so the append-only file's last line is never
+/// mistaken for the current leaf.
+Future<String> forkPiSession({
+  required String cwd,
+  required SessionRecord session,
+  required String into,
+  required List<Map<String, Object?>> branch,
+  String? before,
+  required String title,
+}) async {
+  final host = RemoteLocation.hostOf(cwd);
+  final path = session.path;
+  if (host != null) {
+    if (path == null) throw ArgumentError('Pi session has no file');
+    final client = await SshHosts.instance[host].ready;
+    return client.piFork(
+      path: path,
+      cwd: RemoteLocation.pathOf(cwd),
+      into: into,
+      branch: branch,
+      before: before,
+      title: title,
+    );
+  }
+  if (path == null) throw ArgumentError('Pi session has no file');
+  return platform.PiSessionStorage().forkFile(
+    path,
+    into: into,
+    cwd: cwd,
+    branch: branch,
+    before: before,
+    title: title,
+  );
 }

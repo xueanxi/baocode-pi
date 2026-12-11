@@ -69,6 +69,37 @@ class PiSessionStorage {
     return sessions;
   }
 
+  Future<int> moveSessions(String from, String to) async {
+    if (!await root.exists()) return 0;
+    final wanted = _key(from);
+    var moved = 0;
+    await for (final entity in root.list(recursive: true)) {
+      if (entity is! File || !entity.path.endsWith('.jsonl')) continue;
+      final session = await _read(entity);
+      if (session == null || _key(session.cwd) != wanted) continue;
+      final lines = await entity.readAsLines();
+      if (lines.isEmpty) continue;
+      final Object? header;
+      try {
+        header = jsonDecode(lines.first);
+      } on FormatException {
+        continue;
+      }
+      if (header is! Map || header['type'] != 'session') continue;
+      lines[0] = jsonEncode({...header.cast<String, Object?>(), 'cwd': to});
+      final temp = File('${entity.path}.moving');
+      try {
+        await temp.writeAsString('${lines.join('\n')}\n', flush: true);
+        await temp.rename(entity.path);
+        moved++;
+      } on Object {
+        if (await temp.exists()) await temp.delete();
+        rethrow;
+      }
+    }
+    return moved;
+  }
+
   Future<SessionRecord?> _read(File file) async {
     try {
       String? id;
@@ -121,6 +152,64 @@ class PiSessionStorage {
     } on Object {
       return null;
     }
+  }
+
+  Future<String> forkFile(
+    String sourcePath, {
+    required String into,
+    required String cwd,
+    required List<Map<String, Object?>> branch,
+    String? before,
+    required String title,
+  }) async {
+    final source = File(sourcePath);
+    final cut = before == null
+        ? branch.length
+        : branch.indexWhere((entry) => entry['id'] == before);
+    if (before != null && cut < 0) {
+      throw ArgumentError('The fork point is not on the active branch');
+    }
+    final kept = branch.sublist(0, cut);
+    final now = DateTime.now().toUtc();
+    final file = File(
+      p.join(
+        source.parent.path,
+        '${now.toIso8601String().replaceAll(':', '-')}_$into.jsonl',
+      ),
+    );
+    final parentId = kept.isEmpty ? null : kept.last['id'];
+    final sink = file.openWrite();
+    try {
+      sink.writeln(
+        jsonEncode({
+          'type': 'session',
+          'version': 3,
+          'id': into,
+          'timestamp': now.toIso8601String(),
+          'cwd': cwd,
+          'parentSession': source.path,
+        }),
+      );
+      for (final entry in kept) {
+        sink.writeln(jsonEncode(entry));
+      }
+      sink.writeln(
+        jsonEncode({
+          'type': 'session_info',
+          'id': into.length <= 8 ? into : into.substring(0, 8),
+          'parentId': parentId,
+          'timestamp': now.toIso8601String(),
+          'name': title,
+        }),
+      );
+      await sink.flush();
+    } on Object {
+      await sink.close();
+      if (await file.exists()) await file.delete();
+      rethrow;
+    }
+    await sink.close();
+    return file.path;
   }
 
   Future<void> delete(String id) async {
