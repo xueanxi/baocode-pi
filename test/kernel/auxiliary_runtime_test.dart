@@ -1,7 +1,9 @@
 import 'package:baocode/kernel/auxiliary_runtime.dart';
 import 'package:baocode/kernel/claude_code/claude_haiku.dart';
 import 'package:baocode/kernel/current_kernel.dart';
+import 'package:baocode/kernel/extension_switches.dart';
 import 'package:baocode/kernel/pi/mock_pi_transport.dart';
+import 'package:baocode/kernel/pi/pi_transport.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -42,6 +44,7 @@ void main() {
         'Answer briefly.',
         'Say hello.',
         model: '@bao/upstream-only',
+        exact: true,
         cwd: r'C:\work',
         piTransport: (_) async {
           started = MockPiTransport();
@@ -56,6 +59,29 @@ void main() {
       );
     },
   );
+
+  test('Pi auxiliary launches honor shared Customize switches', () async {
+    final previous = ExtensionSwitches.current;
+    ExtensionSwitches.current = () => const ExtensionSwitches(
+      disabledSkills: {'review'},
+      disabledServers: {'example'},
+    );
+    addTearDown(() => ExtensionSwitches.current = previous);
+    CurrentKernel.select('pi');
+    PiLaunch? launch;
+
+    await askAuxiliary(
+      'Answer briefly.',
+      'Say hello.',
+      piTransport: (incoming) async {
+        launch = incoming;
+        return MockPiTransport();
+      },
+    );
+
+    expect(launch?.switches.disabledSkills, {'review'});
+    expect(launch?.switches.disabledServers, {'example'});
+  });
 
   test(
     'Pi file-read clarification is expressed as a read-only instruction',

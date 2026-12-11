@@ -21,6 +21,7 @@ Future<ClaudeTimedAnswer> timeClaudeAnswer(
   Future<void>? cancel,
   String? model,
   Map<String, String>? env,
+  bool forceBuiltin = false,
 }) async => throw const ClaudeHaikuException(
   'This needs Claude Code, which the web cannot run.',
 );

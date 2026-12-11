@@ -798,6 +798,17 @@ class ModelProxy {
     'content-length',
     'accept-encoding',
     'content-encoding',
+    'user-agent',
+  };
+
+  /// Claude Code's per-conversation identity headers. They are meaningful
+  /// only to an upstream BaoCode asks as Claude Code; magpie and other
+  /// non-Claude gateways must not receive them.
+  static const _claudeIdentityHeaders = {
+    'x-claude-code-agent-id',
+    'x-claude-code-parent-agent-id',
+    'x-claude-code-prompt-id',
+    'x-claude-code-session-id',
   };
 
   /// [body] to [provider], one of Anthropic's API, as Claude Code asked it
@@ -837,6 +848,9 @@ class ModelProxy {
     // an empty list of tools (Claude Code's side requests).
     final opencode = isOpenCode(provider);
     request.headers.forEach((name, values) {
+      if (_claudeIdentityHeaders.contains(name) && !speaksAsClaude(provider)) {
+        return;
+      }
       if (!_notPassed.contains(name) &&
           !UsageHeaders.hintsOnly.contains(name) &&
           !(opencode && openCodeUntold.contains(name))) {

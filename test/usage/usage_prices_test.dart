@@ -2,6 +2,7 @@ import 'package:baocode/usage/usage_ledger.dart';
 import 'package:baocode/usage/usage_prices.dart';
 import 'package:baocode/usage/usage_query.dart';
 import 'package:baocode/usage/usage_record.dart';
+import 'package:baocode/usage/ui/usage_sections.dart';
 import 'package:baocode/usage/usage_skill.dart';
 import 'package:baocode/usage/usage_tools.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,6 +16,7 @@ UsageCall _call(
   int cacheRead = 2000000,
   int cacheWrite = 0,
   int output = 100000,
+  double? reportedCostUsd,
 }) => UsageCall(
   at: at,
   duration: const Duration(seconds: 3),
@@ -28,6 +30,7 @@ UsageCall _call(
   cacheRead: cacheRead,
   cacheWrite: cacheWrite,
   output: output,
+  reportedCostUsd: reportedCostUsd,
   context: const UsageContext(system: 100, toolResult: 400),
 );
 
@@ -82,6 +85,29 @@ void main() {
     expect(summary.totals.cost.byCurrency['USD'], closeTo(2, 1e-9));
     expect(summary.totals.cost.unpriced, 1);
     expect(summary.byModel['kimi']!.totals.cost.text, isNull);
+  });
+
+  test('a cost reported by the agent takes precedence over a price', () {
+    UsagePrices.current = UsagePrices({
+      'gw/glm-5': const ModelPrice(input: 4, output: 16, currency: 'CNY'),
+    });
+    final call = _call(now, reportedCostUsd: 0.0123);
+    final summary = UsageSummary.of([call], const UsageFilter());
+    expect(summary.totals.cost.byCurrency, {'USD': 0.0123});
+    expect(summary.totals.cost.parts['USD']!.reported, 0.0123);
+    expect(summary.totals.cost.unpriced, 0);
+    expect(UsagePrices.current.costText(call), r'$0.012');
+    final segments = costSegments(summary.totals, 'USD');
+    expect(segments.last.$1, closeTo(0.0123, 1e-9));
+  });
+
+  test('agent-reported USD leads the chart currency in mixed costs', () {
+    final cost = UsageCost()
+      ..add('CNY', 1)
+      ..addReported(0.5);
+    expect(cost.currency, 'USD');
+    expect(cost.text, contains(r'¥1.00'));
+    expect(cost.text, contains(r'$0.50'));
   });
 
   test('a cost in parts by the kind of token, and what the cache saved', () {

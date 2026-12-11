@@ -358,6 +358,7 @@ class UsageCall {
     this.responseBytes = 0,
     this.traceId,
     this.quota = const {},
+    this.reportedCostUsd,
   });
 
   /// When it was asked.
@@ -473,6 +474,10 @@ class UsageCall {
   /// (`five_hour`, `seven_day`…), 0 to 1.
   final Map<String, double> quota;
 
+  /// The cost the agent itself reported, in USD, when it prices its own
+  /// model catalog (Pi). Takes precedence over BaoCode's price estimate.
+  final double? reportedCostUsd;
+
   /// All of its input: read, written and neither.
   int get prompt => input + cacheRead + cacheWrite;
   int get total => prompt + output;
@@ -558,6 +563,7 @@ class UsageCall {
         for (final MapEntry(:key, :value) in quota.entries)
           key: (value * 1000).round() / 1000,
       },
+    if (reportedCostUsd != null) 'uc': reportedCostUsd,
   };
 
   String encode() => jsonEncode(toJson());
@@ -645,6 +651,7 @@ class UsageCall {
         },
         _ => const {},
       },
+      reportedCostUsd: (json['uc'] as num?)?.toDouble(),
     );
   }
 
@@ -688,6 +695,7 @@ class UsageCall {
     account: account,
     traceId: traceId,
     quota: quota,
+    reportedCostUsd: reportedCostUsd,
   );
 
   UsageCall labeled({String? sessionTitle, String? project, String? task}) =>
@@ -737,6 +745,7 @@ class UsageCall {
         responseBytes: responseBytes,
         traceId: traceId,
         quota: quota,
+        reportedCostUsd: reportedCostUsd,
       );
 
   UsageCall withQuota(Map<String, double> quota) => UsageCall(
@@ -785,5 +794,6 @@ class UsageCall {
     responseBytes: responseBytes,
     traceId: traceId,
     quota: quota,
+    reportedCostUsd: reportedCostUsd,
   );
 }

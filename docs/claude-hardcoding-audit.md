@@ -224,17 +224,29 @@
 
 | 范围 | 状态 |
 |---|---|
-| P0 Bots、Models Test、built-in core 默认模型、quickQuery、Subagent schema、Channel 默认模型 | 已完成 |
-| P1 自动标题、提交信息、Composer Polish、Stash、Markdown Polish、SSH 远程 auxiliary | 已完成，provider-neutral auxiliary runtime 按当前内核选择 Pi / Claude |
-| Pi 会话改名、原生 skills 斜杠命令 | 已完成 |
-| Pi Customize 路径、支持种类隔离、MCP / skills 禁用开关 | 已完成 |
-| Pi MCP bridge、专用工具渲染、会话审批、SSH 反向转发 | 已完成；真实 Pi 1.4.0 进程冒烟通过 |
-| BaoCode upstream 模型测试 | 已与 Pi 原生模型测试分离，避免误测和错误的模型目录回退 |
-| Claude User-Agent / `x-claude-code-*` | 按 Anthropic Messages 供应商条件启用；其他上游使用 BaoCode 身份 |
+| P0 Bots、Models Test、built-in core 默认模型、quickQuery、Subagent schema、Channel 默认模型 | 已完成；Models Test 在 Pi 默认下用 BaoCode built-in core 验证本页 provider，显式 Pi 路由才测试 Pi 原生目录 |
+| P1 自动标题、提交信息、Composer Polish、Stash、Markdown Polish、SSH 远程 auxiliary | 已完成，provider-neutral auxiliary runtime 按当前内核选择 Pi / Claude；Pi auxiliary 用量计入账本并遵守 Customize 开关；BaoCode 模型 ref 在 Pi 中不存在时回退到 Pi 当前模型 |
+| Pi 会话改名、原生 skills 斜杠命令 | 已完成；改名使用 Pi RPC 的 `name` 字段并反馈失败，禁用 skill 不再出现在命令列表且调用时给出提示 |
+| Pi Customize 路径、支持种类隔离、MCP / skills 禁用开关 | 已完成；聊天与 auxiliary Pi 启动均应用共享开关 |
+| Pi MCP bridge、专用工具渲染、会话审批、SSH 反向转发 | 已完成；launch ID 会映射到真实会话 ID，反向转发失败时仅禁用 MCP bridge，远程 URL 保留 `ssh://` 项目位置；真实 Pi 1.4.0 进程冒烟通过 |
+| BaoCode upstream 模型测试 | 默认跟随当前内核；Pi 原生模型目录与 BaoCode upstream 目录保持分离 |
+| Claude User-Agent / `x-claude-code-*` | 代理保留按 provider 计算的 UA，并且只向 Claude 系 Anthropic 上游透传 Claude 会话身份头；magpie 等网关收到 BaoCode 身份 |
 | Claude quota / reset / onboarding / install / find | quota/reset 仅在 Claude Code CLI 可作为内置供应商时刷新；onboarding 默认跳过；下载、查找和远程安装只由显式 Claude 内核路径触发 |
-| 提示词、Welcome / 网站 Demo、Mock / fake API 的 Claude 默认模型暗示 | 已清理；真实 Claude 价格表保留 |
+| 提示词、Welcome / 网站 Demo、Mock / fake API 的 Claude 默认模型暗示 | 线上 `site/`、Welcome、Mock / fake API 已清理；`site-redesign/` 仍保留显式 Claude 选项，未作为默认部署源；真实 Claude 价格表保留 |
 
 仍保留的 Claude 代码是显式 Claude 内核/供应商支持，不是 Pi 路径的隐式回退。Pi 原生 MCP 服务器由 Pi `/mcp` 管理；BaoCode 自己的 `baocode` bridge 注册为 Pi MCP server。
+
+### 2026-12-10 审计后修复
+
+- Models Test 在 Pi 默认下使用 BaoCode built-in core，显式 `kernelId: 'pi'` 才使用 Pi 原生目录。
+- Pi MCP 的 launch ID 与真实会话 ID 分离，`session_*` 工具重新能识别调用方和回报目标。
+- Pi auxiliary 的 tokens、缓存与上报费用进入 `UsageLedger`，并标记为 `auxiliary`；费用为 0 时视为未上报，回退 BaoCode 价格表。
+- Pi auxiliary 继承 Customize 的 skills / MCP 禁用开关；BaoCode 模型 ref 在 Pi 中不存在时回退到 Pi 当前模型，用量归属实际模型。
+- 代理不再用客户端 UA 覆盖 provider UA，并阻止 Claude 身份头进入 magpie 等非 Claude 网关。
+- SSH 反向转发失败时 Pi 仍可启动；远程 MCP URL 保留完整 `ssh://` 项目位置。
+- Pi 历史回放恢复 BaoCode 工具类型、工具结果状态和 edit/write diff 卡片。
+
+历史回放仍只恢复展示信息，不重建实时 ChangeReview 的 Keep/Undo 动作；该动作依赖会话运行期间的 `FileEdited` 事件。
 
 ### 验证说明
 
@@ -242,3 +254,4 @@
 - `bots_test.dart` 的 13 个失败也在同一基线复现；新增的 preferred-kernel 路由用例单独通过。
 - 真实 Pi 冒烟：`BAOCODE_RUN_PI_SMOKE=1 flutter test test/kernel/pi_mcp_wiring_test.dart`。
 - 生成 extension 的 Node 执行测试同时验证禁用开关与 auxiliary 的 read-only / 目录白名单边界；没有 Node 的环境会跳过该测试。
+- 审计后修复覆盖：`model_test_routing_test.dart`、`pi_mcp_server_test.dart`、`pi_auxiliary_test.dart`、`auxiliary_runtime_test.dart`、`usage_proxy_test.dart`、`remote_pi_test.dart`、`pi_kernel_test.dart`。

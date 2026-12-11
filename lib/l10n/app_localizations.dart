@@ -23749,6 +23749,12 @@ abstract class AppLocalizations {
   /// **'Fees'**
   String get ustatFees;
 
+  /// No description provided for @ustatReportedCost.
+  ///
+  /// In en, this message translates to:
+  /// **'Reported'**
+  String get ustatReportedCost;
+
   /// No description provided for @ustatPricedBy.
   ///
   /// In en, this message translates to:

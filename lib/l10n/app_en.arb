@@ -9289,6 +9289,7 @@
   "ustatPriceRuleFees": "fees {amount}",
   "@ustatPriceRuleFees": {"placeholders": {"amount": {"type": "String"}}},
   "ustatFees": "Fees",
+  "ustatReportedCost": "Reported",
   "ustatPricedBy": "Priced by",
   "ustatUpstreamRates": "Upstream rates",
   "ustatUpstreamRatesDetail": "The models of these upstreams without a price of their own: the same model's price elsewhere, times the rate.",

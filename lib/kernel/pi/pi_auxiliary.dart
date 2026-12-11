@@ -2,6 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 
 import '../../chat/chat_models.dart' show ImageAttachment;
+import '../../usage/pi_usage_meter.dart';
+import '../../usage/usage_ledger.dart';
+import '../../usage/usage_record.dart';
+import '../extension_switches.dart';
 
 import '../../remote/remote_pi.dart';
 import '../claude_code/claude_haiku.dart';
@@ -20,10 +24,12 @@ Future<String> askPi(
   String prompt, {
   Future<void>? cancel,
   String? model,
+  String? session,
   String? cwd,
   List<({String name, ImageAttachment image})> images = const [],
   PiAuxiliaryTransportFactory? transportFactory,
   List<String> readablePaths = const [],
+  ExtensionSwitches switches = ExtensionSwitches.none,
   bool allowModelFallback = false,
   Duration timeout = const Duration(minutes: 3),
 }) async {
@@ -32,10 +38,12 @@ Future<String> askPi(
     prompt,
     cancel: cancel,
     model: model,
+    session: session,
     cwd: cwd,
     images: images,
     transportFactory: transportFactory,
     readablePaths: readablePaths,
+    switches: switches,
     allowModelFallback: allowModelFallback,
     timeout: timeout,
   );
@@ -48,10 +56,12 @@ Future<ClaudeTimedAnswer> timePiAnswer(
   String prompt, {
   Future<void>? cancel,
   String? model,
+  String? session,
   String? cwd,
   List<({String name, ImageAttachment image})> images = const [],
   PiAuxiliaryTransportFactory? transportFactory,
   List<String> readablePaths = const [],
+  ExtensionSwitches switches = ExtensionSwitches.none,
   bool allowModelFallback = false,
   Duration timeout = const Duration(minutes: 3),
 }) async {
@@ -60,10 +70,12 @@ Future<ClaudeTimedAnswer> timePiAnswer(
     prompt,
     cancel: cancel,
     model: model,
+    session: session,
     cwd: cwd,
     images: images,
     transportFactory: transportFactory,
     readablePaths: readablePaths,
+    switches: switches,
     allowModelFallback: allowModelFallback,
     timeout: timeout,
   );
@@ -94,10 +106,12 @@ Future<_PiAnswer> _runPi(
   String prompt, {
   required Future<void>? cancel,
   required String? model,
+  required String? session,
   required String? cwd,
   required List<({String name, ImageAttachment image})> images,
   required PiAuxiliaryTransportFactory? transportFactory,
   required List<String> readablePaths,
+  required ExtensionSwitches switches,
   required bool allowModelFallback,
   required Duration timeout,
 }) async {
@@ -112,10 +126,18 @@ Future<_PiAnswer> _runPi(
       // native session, it would show up in the project's conversations
       // (titled after this prompt) beside the one the user is in.
       persistSession: false,
+      switches: switches,
     ),
   );
   final requests = <int, Completer<Map<String, Object?>>>{};
   final done = Completer<_PiAnswer>();
+  String? effectiveModel = model;
+  final usage = PiUsageMeter(
+    record: (call) => UsageLedger.current.record(call),
+    session: () => session,
+    model: () => effectiveModel,
+    requestClass: UsageClass.auxiliary,
+  );
   final text = StringBuffer();
   final clock = Stopwatch()..start();
   Duration? firstText;
@@ -147,6 +169,12 @@ Future<_PiAnswer> _runPi(
 
   final subscription = transport.messages.listen(
     (message) {
+      if (message['type'] == 'message_start') {
+        final value = message['message'];
+        if (value is Map && value['role'] == 'assistant') {
+          usage.start(value.cast<String, Object?>());
+        }
+      }
       if (message['type'] == 'response') {
         final id = message['id'];
         if (id is int) {
@@ -181,6 +209,7 @@ Future<_PiAnswer> _runPi(
         return;
       }
       if (message['type'] == 'agent_settled') {
+        usage.close();
         final answer = text.toString().trim();
         if (answer.isEmpty) {
           finish(const ClaudeHaikuException('Pi returned no answer.'));
@@ -198,6 +227,10 @@ Future<_PiAnswer> _runPi(
       }
       if (message['type'] == 'message_update') {
         final event = message['assistantMessageEvent'];
+        usage.update(
+          message,
+          event is Map ? event.cast<String, Object?>() : const {},
+        );
         if (event is Map) {
           if (event['type'] == 'text_start') {
             firstText ??= clock.elapsed;
@@ -226,9 +259,10 @@ Future<_PiAnswer> _runPi(
       if (message['type'] == 'message_end') {
         final value = message['message'];
         if (value is Map) {
-          final usage = value['usage'];
-          if (usage is Map) {
-            final count = usage['output'];
+          usage.end(value.cast<String, Object?>());
+          final usageValue = value['usage'];
+          if (usageValue is Map) {
+            final count = usageValue['output'];
             if (count is int) outputTokens = count;
           }
           final content = value['content'];
@@ -292,6 +326,7 @@ Future<_PiAnswer> _runPi(
           throw ClaudeHaikuException('Pi does not offer model "$model".');
         }
       } else {
+        effectiveModel = '${selected['provider']}/${selected['id']}';
         await Future.any([
           request('set_model', {
             'provider': selected['provider'],
@@ -300,6 +335,15 @@ Future<_PiAnswer> _runPi(
           done.future,
         ]);
       }
+    }
+    final stateReply = request('get_state');
+    await Future.any([stateReply, done.future]);
+    final state = await stateReply;
+    final current = state['model'];
+    if (current is Map &&
+        current['provider'] is String &&
+        current['id'] is String) {
+      effectiveModel = '${current['provider']}/${current['id']}';
     }
     final names = [for (final image in images) '[Picture: ${image.name}]']
         .join('\n');
@@ -322,6 +366,7 @@ Future<_PiAnswer> _runPi(
     return await done.future;
   } finally {
     timer.cancel();
+    usage.close();
     if (!closed) {
       closed = true;
       for (final reply in requests.values) {

@@ -664,7 +664,10 @@ class UsageCostParts {
   /// [total].
   double saved = 0;
 
-  double get total => input + cacheRead + cacheWrite + output + fees;
+  /// Cost reported by the agent itself, rather than estimated from tokens.
+  double reported = 0;
+
+  double get total => input + cacheRead + cacheWrite + output + fees + reported;
 
   void addAll(UsageCostParts other) {
     input += other.input;
@@ -673,6 +676,7 @@ class UsageCostParts {
     output += other.output;
     fees += other.fees;
     saved += other.saved;
+    reported += other.reported;
   }
 }
 
@@ -689,11 +693,23 @@ class UsageCost {
 
   bool get isEmpty => byCurrency.isEmpty;
 
-  /// The currency it leads with: the first priced in.
-  String? get currency => byCurrency.keys.firstOrNull;
+  /// The currency it leads with: USD when an agent reported a USD cost,
+  /// else the first priced in.
+  String? get currency {
+    if ((parts['USD']?.reported ?? 0) > 0 && byCurrency.containsKey('USD')) {
+      return 'USD';
+    }
+    return byCurrency.keys.firstOrNull;
+  }
 
   void add(String currency, double amount) =>
       byCurrency[currency] = (byCurrency[currency] ?? 0) + amount;
+
+  /// Adds a cost the agent reported itself, in USD (Pi's model catalog).
+  void addReported(double amount) {
+    add('USD', amount);
+    (parts['USD'] ??= UsageCostParts()).reported += amount;
+  }
 
   /// Adds [call], at [price].
   void addCall(UsageCall call, ModelPrice price) {
@@ -837,11 +853,25 @@ class UsagePrices extends ChangeNotifier {
   ModelPrice? priceOf(UsageCall call) =>
       of(call.provider, call.model, at: call.at);
 
+  /// The call's cost as shown: what its agent reported, else its estimate at
+  /// the model's price.
+  String? costText(UsageCall call) {
+    if (call.reportedCostUsd case final reported?) {
+      return money(reported, 'USD');
+    }
+    return switch (priceOf(call)) {
+      final price? => money(price.cost(call), price.currency),
+      null => null,
+    };
+  }
+
   /// What [calls] cost, by currency.
   UsageCost costOf(Iterable<UsageCall> calls) {
     final cost = UsageCost();
     for (final call in calls) {
-      if (priceOf(call) case final price?) {
+      if (call.reportedCostUsd case final reported?) {
+        cost.addReported(reported);
+      } else if (priceOf(call) case final price?) {
         cost.addCall(call, price);
       } else if (call.total > 0) {
         cost.unpriced++;

@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import '../../chat/chat_models.dart';
+import '../claude_code/claude_sdk_tools.dart';
+import '../unified_diff.dart';
 
 /// One item decoded from Pi's native session JSONL.
 typedef PiHistoryRecord = ({String id, ChatItem item});
@@ -156,14 +158,19 @@ List<PiHistoryRecord> decodePiHistory(Iterable<String> lines) {
               ));
             case 'toolCall':
               final args = part['arguments'];
-              final callId = '${part['id']}';
+              final name = '${part['name']}';
+              final rawId = part['id'];
+              final callId = rawId is String && rawId.isNotEmpty
+                  ? rawId
+                  : itemId;
+              final sdk = ClaudeSdkTools.called(name);
               toolCalls[callId] = records.length;
               records.add((
                 id: itemId,
                 item: ToolCallItem(
-                  kind: piToolKind('${part['name']}'),
-                  target: piToolTarget('${part['name']}', args),
-                  tool: '${part['name']}',
+                  kind: sdk?.kind ?? piToolKind(name),
+                  target: piToolTarget(name, args),
+                  tool: sdk?.name ?? name,
                   callId: callId,
                   input: args is Map ? args.cast<String, Object?>() : const {},
                   status: ToolStatus.succeeded,
@@ -174,22 +181,58 @@ List<PiHistoryRecord> decodePiHistory(Iterable<String> lines) {
       case 'toolResult':
         final index = toolCalls['${message['toolCallId']}'];
         if (index == null || index >= records.length) continue;
-        final item = records[index].item;
-        if (item is! ToolCallItem) continue;
+        final previous = records[index].item;
+        if (previous is! ToolCallItem) continue;
         records[index] = (
           id: records[index].id,
           item: ToolCallItem(
-            kind: item.kind,
-            target: item.target,
-            tool: item.tool,
-            callId: item.callId,
-            input: item.input,
+            kind: previous.kind,
+            target: previous.target,
+            detail: previous.detail,
+            path: previous.path,
+            results: previous.results,
+            label: previous.label,
             status: message['isError'] == true
                 ? ToolStatus.failed
                 : ToolStatus.succeeded,
             output: _text(message['content']),
+            tool: previous.tool,
+            callId: previous.callId,
+            input: previous.input,
+            images: previous.images,
+            imageFiles: previous.imageFiles,
           ),
         );
+        final details = message['details'];
+        if (details is Map && previous.input['path'] is String) {
+          final path = previous.input['path'] as String;
+          final patch = details['patch'];
+          final original = details['baocodeOriginal'];
+          DecodedDiff? diff;
+          if (previous.tool == 'edit' && patch is String) {
+            diff = decodeUnifiedDiff(path, patch);
+          } else if (previous.tool == 'write' && original is Map) {
+            final before = original['exists'] == true
+                ? '${original['text'] ?? ''}'
+                : '';
+            final content = previous.input['content'];
+            if (content is String &&
+                before.length + content.length <= 4 * 1024 * 1024) {
+              diff = wholeFileDiff(path, before, content);
+            }
+          }
+          if (diff != null) {
+            records.insert(index + 1, (
+              id: '${records[index].id}:diff',
+              item: diff.item,
+            ));
+            for (final entry in toolCalls.entries.toList()) {
+              if (entry.value > index) {
+                toolCalls[entry.key] = entry.value + 1;
+              }
+            }
+          }
+        }
     }
   }
   return records;

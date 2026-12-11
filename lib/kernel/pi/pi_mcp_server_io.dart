@@ -37,8 +37,24 @@ class PiMcpServer {
 
   static void unregisterAsk(String session, [Object? route]) {
     final current = _asks[session];
-    if (route == null || current?.route == route) _asks.remove(session);
+    if (route == null || current?.route == route) {
+      _asks.remove(session);
+      PiMcpServer.current.unbindSession(session);
+    }
   }
+
+  /// The real Pi conversation behind a launch-scoped MCP capability. The
+  /// launch id routes approvals; tools must see the conversation id.
+  final Map<String, String> _sessions = {};
+
+  void bindSession(String launch, String conversation) {
+    if (launch.isEmpty || conversation.isEmpty) return;
+    _sessions[launch] = conversation;
+  }
+
+  String? sessionOf(String launch) => _sessions[launch];
+
+  void unbindSession(String launch) => _sessions.remove(launch);
 
   HttpServer? _server;
   Future<PiMcpServer>? _starting;
@@ -127,12 +143,13 @@ class PiMcpServer {
           await request.response.close();
           return;
         }
+        final launch = request.uri.queryParameters['session'] ?? '';
         final reply = await ClaudeSdkTools.handle(
           decoded,
           ClaudeSdkCall(
             cwd: request.uri.queryParameters['cwd'] ?? Directory.current.path,
-            sessionId: request.uri.queryParameters['session'],
-            ask: _asks[request.uri.queryParameters['session']]?.ask,
+            sessionId: launch.isEmpty ? null : sessionOf(launch) ?? launch,
+            ask: _asks[launch]?.ask,
           ),
         );
         request.response.headers.contentType = ContentType.json;
@@ -153,6 +170,7 @@ class PiMcpServer {
     _server = null;
     _starting = null;
     _secret = '';
+    _sessions.clear();
     await server?.close(force: true);
   }
 }

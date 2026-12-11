@@ -104,10 +104,7 @@ class _UsageContextSectionState extends State<UsageContextSection> {
         ? l10n.ustatMainAgent
         : (widget.agentLabel?.call(agent) ?? agent);
     final prices = UsagePrices.current;
-    String? costOf(UsageCall c) => switch (prices.priceOf(c)) {
-      final price? => UsagePrices.money(price.cost(c), price.currency),
-      null => null,
-    };
+    String? costOf(UsageCall c) => prices.costText(c);
     // Over more than a day: each time its day.
     final first = requests.first.at, last = requests.last.at;
     final days =
@@ -289,8 +286,7 @@ class _UsageContextBreakdownState extends State<UsageContextBreakdown>
               if (call.requestClass != UsageClass.main)
                 UsageFormat.ofClass(context, call.requestClass),
               call.model,
-              if (UsagePrices.current.priceOf(call) case final price?)
-                UsagePrices.money(price.cost(call), price.currency),
+              ?UsagePrices.current.costText(call),
               l10n.ustatCacheHitShort(
                 UsageFormat.percent(
                   call.prompt == 0 ||

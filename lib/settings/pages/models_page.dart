@@ -17,6 +17,7 @@ import '../../icons/project_icon.dart';
 import '../../icons/project_icon_picker.dart';
 import '../../kernel/antigravity/agy_runtime.dart';
 import '../../kernel/claude_code/claude_haiku.dart';
+import '../../kernel/current_kernel.dart';
 import '../../kernel/pi/pi_auxiliary.dart';
 import '../../l10n/l10n.dart';
 import '../../models/claude_resets.dart';
@@ -62,19 +63,26 @@ const modelTestPrompt =
     'Output the numbers 1 through 120 separated by a single space. '
     'No commas, no newlines, no explanation.';
 
-/// Tests a BaoCode-configured upstream model through Claude Code's provider
-/// environment (or ACP for Antigravity), independently of the chat kernel.
-/// Pi owns a separate model catalog; its native models are tested by passing
-/// `kernelId: 'pi'` explicitly.
+/// Tests a BaoCode-configured upstream model through the selected chat
+/// kernel's runtime. Pi-native catalogs are tested only when `kernelId: 'pi'`
+/// is explicit; Settings → Models otherwise uses BaoCode's built-in core on a
+/// Pi default, so it tests this page's provider without starting Claude Code.
 Future<ClaudeTimedAnswer> testModelThroughKernel(
   ModelProvider provider,
   ProviderModel model, {
   Future<void>? cancel,
   String? kernelId,
   PiAuxiliaryTransportFactory? piTransport,
+  Future<ClaudeTimedAnswer> Function(
+    ModelProvider provider,
+    ProviderModel model, {
+    Future<void>? cancel,
+    bool forceBuiltin,
+  })?
+  claudeTester,
 }) {
-  final kernel = kernelId ?? 'claude-code';
-  if (kernel == 'pi') {
+  final kernel = kernelId ?? CurrentKernel.id;
+  if (kernelId == 'pi') {
     return timePiAnswer(
       'Do exactly as asked.',
       modelTestPrompt,
@@ -83,7 +91,12 @@ Future<ClaudeTimedAnswer> testModelThroughKernel(
       transportFactory: piTransport,
     );
   }
-  return testModelThroughClaudeCode(provider, model, cancel: cancel);
+  return (claudeTester ?? testModelThroughClaudeCode)(
+    provider,
+    model,
+    cancel: cancel,
+    forceBuiltin: kernel == 'pi',
+  );
 }
 
 /// Tests [model] as a session reaches it: through Claude Code (the
@@ -93,11 +106,13 @@ Future<ClaudeTimedAnswer> testModelThroughClaudeCode(
   ModelProvider provider,
   ProviderModel model, {
   Future<void>? cancel,
+  bool forceBuiltin = false,
 }) => timeClaudeAnswer(
   'Do exactly as asked.',
   modelTestPrompt,
   model: modelRef(provider.id, model.id),
   cancel: cancel,
+  forceBuiltin: forceBuiltin,
 );
 
 /// Settings → Models: Claude Code as set up on this machine, and the

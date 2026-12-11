@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../chat/chat_models.dart';
+import '../../usage/pi_usage_meter.dart';
 import '../../usage/usage_ledger.dart';
 import '../../usage/usage_record.dart';
 import '../claude_code/claude_sdk_tools.dart';
@@ -15,6 +16,7 @@ import '../kernel_types.dart';
 import '../queued_messages.dart';
 import '../unified_diff.dart';
 import 'pi_history.dart';
+import 'pi_mcp_server.dart';
 import 'pi_process_transport.dart';
 import 'pi_session_catalog.dart';
 import 'pi_transport.dart';
@@ -51,6 +53,15 @@ class PiKernel
     PiForkSession? forkSession,
   }) : _readHistory = readHistory ?? readPiHistory,
        _forkSession = forkSession {
+    _usageMeter = PiUsageMeter(
+      record: _keepUsage,
+      session: () => _sessionId,
+      model: () => _model.selected,
+      promptId: () => _active?.id,
+      underway: (key, progress) => progress == null
+          ? UsageLedger.current.end(key)
+          : UsageLedger.current.begin(key, progress),
+    );
     final settings = _context.settings;
     final requested = settings[KernelChoiceKind.model.name];
     _model = LocalChoice(
@@ -83,6 +94,7 @@ class PiKernel
   final PiTransportFactory _start;
   final PiHistoryReader? _readHistory;
   final PiForkSession? _forkSession;
+  late final PiUsageMeter _usageMeter;
 
   @override
   final KernelDescriptor descriptor;
@@ -218,9 +230,6 @@ class PiKernel
   Timer? _taskTimer;
   bool _pollingTasks = false;
   int _assistantMessages = 0;
-  int _assistantEnds = 0;
-  final Set<int> _recordedUsageEnds = {};
-  DateTime? _messageStartedAt;
   double? _sessionCost;
   TurnUsage? _turnUsage;
   String _turnPlanText = '';
@@ -332,7 +341,7 @@ class PiKernel
       if (generation != _generation) return;
       if (_pendingTitle case final title?) {
         _pendingTitle = null;
-        _sendRename(title);
+        unawaited(_sendRename(title));
       }
       _setHealth(KernelHealth.ready);
       emitInfoChanged();
@@ -446,7 +455,12 @@ class PiKernel
         if (raw is List)
           for (final command in raw.whereType<Map>())
             if (command['name'] is String &&
-                command['name'] != 'baocode_rewind')
+                command['name'] != 'baocode_rewind' &&
+                !_launchedSwitches.disabledSkills.any(
+                  (skill) =>
+                      command['name'] == skill ||
+                      command['name'] == 'skill:$skill',
+                ))
               KernelCommand(
                 '${command['name']}',
                 '${command['description'] ?? ''}',
@@ -544,9 +558,17 @@ class PiKernel
         ? state['thinkingLevel'] as String
         : null;
     if (thinking != null) _selectedEfforts[_model.selected ?? ''] = thinking;
+    _bindMcpSession();
   }
 
   String? _sessionFile;
+
+  void _bindMcpSession() {
+    final id = _sessionId;
+    if (id != null && _mcpSession.isNotEmpty) {
+      PiMcpServer.current.bindSession(_mcpSession, id);
+    }
+  }
 
   static String? _modelSlug(Object? raw) {
     if (raw is! Map) return null;
@@ -639,47 +661,13 @@ class PiKernel
     ),
   );
 
-  void _recordUsage(Map raw) {
-    final index = _assistantEnds++;
-    if (!_recordedUsageEnds.add(index)) return;
-    final started = _messageStartedAt ?? DateTime.now();
-    _messageStartedAt = null;
-    final usage = raw['usage'];
-    if (usage is! Map) return;
-    int? number(String key) =>
-        usage[key] is num ? (usage[key] as num).toInt() : null;
-    final timestamp = raw['timestamp'];
-    final at = timestamp is num
-        ? DateTime.fromMillisecondsSinceEpoch(timestamp.toInt())
-        : started;
-    final cost = usage['cost'];
-    final totalCost = cost is Map && cost['total'] is num
-        ? (cost['total'] as num).toDouble()
-        : null;
-    if (totalCost != null) {
-      _sessionCost = (_sessionCost ?? 0) + totalCost;
+  /// Keeps one measured Pi request, and what Pi charged for it, so the turn
+  /// footer and the usage tab see the same calls.
+  void _keepUsage(UsageCall call) {
+    if (call.reportedCostUsd case final cost?) {
+      _sessionCost = (_sessionCost ?? 0) + cost;
     }
-    UsageLedger.current.record(
-      UsageCall(
-        at: at,
-        duration: DateTime.now().difference(started),
-        status: raw['stopReason'] == 'error' ? 500 : 200,
-        provider: raw['provider'] is String ? raw['provider'] as String : 'pi',
-        model: raw['model'] is String ? raw['model'] as String : 'pi',
-        session: _sessionId,
-        promptId: _active?.id,
-        input: number('input') ?? 0,
-        output: number('output') ?? 0,
-        cacheRead: number('cacheRead') ?? 0,
-        cacheWrite: number('cacheWrite') ?? 0,
-        reasoning: number('reasoning') ?? 0,
-        stopReason: raw['stopReason'] is String
-            ? raw['stopReason'] as String
-            : null,
-        sessionTitle: _context.resume?.title,
-        project: _context.cwd ?? _context.resume?.cwd,
-      ),
-    );
+    UsageLedger.current.record(call);
     _reportStats();
   }
 
@@ -786,15 +774,15 @@ class PiKernel
       _pendingTitle = title;
       return;
     }
-    _sendRename(title);
+    unawaited(_sendRename(title));
   }
 
-  void _sendRename(String title) {
-    _transport?.write({
-      'id': 'bao-${++_requests}',
-      'type': 'set_session_name',
-      'title': title,
-    });
+  Future<void> _sendRename(String title) async {
+    try {
+      await _request('set_session_name', {'name': title});
+    } on Object catch (error) {
+      _notice('Could not rename Pi session: $error', NoticeKind.warning);
+    }
   }
 
   @override
@@ -1087,6 +1075,7 @@ class PiKernel
 
   void _endTurn(KernelTurn turn, {required bool interrupted}) {
     if (_active != turn) return;
+    _usageMeter.close();
     _active = null;
     for (final id in [..._thinking.keys]) {
       emit(ItemCompleted(nextSeq, id));
@@ -1188,8 +1177,8 @@ class PiKernel
       case 'message_start':
         final raw = message['message'];
         if (raw is Map && raw['role'] == 'assistant') {
+          _usageMeter.start(raw.cast<String, Object?>());
           _assistantMessages++;
-          _messageStartedAt = DateTime.now();
         }
       case 'message_update':
         _messageUpdate(message);
@@ -1254,8 +1243,12 @@ class PiKernel
     // events; usage lives at the top level. Older versions include both in
     // `message`, so keep accepting that shape as well.
     if (raw is Map && raw['role'] != 'assistant') return;
-    _reportUsage(raw is Map ? raw['usage'] : message['usage']);
     final event = message['assistantMessageEvent'];
+    _usageMeter.update(
+      message,
+      event is Map ? event.cast<String, Object?>() : const {},
+    );
+    _reportUsage(raw is Map ? raw['usage'] : message['usage']);
     if (event is! Map) return;
     final index = _int(event['contentIndex']);
     final id = 'pi-message-$_assistantMessages:$index';
@@ -1328,20 +1321,21 @@ class PiKernel
   void _messageEnd(Map<String, Object?> message) {
     final raw = message['message'];
     if (raw is! Map || raw['role'] != 'assistant') return;
-    _recordUsage(raw);
-    if (_launchedMode == 'plan' && raw['content'] is List) {
+    final assistant = raw.cast<String, Object?>();
+    _usageMeter.end(assistant);
+    if (_launchedMode == 'plan' && assistant['content'] is List) {
       _turnPlanText = [
         if (_turnPlanText.isNotEmpty) _turnPlanText,
-        for (final part in raw['content'] as List)
+        for (final part in assistant['content'] as List)
           if (part is Map && part['type'] == 'text' && part['text'] is String)
             part['text'] as String,
       ].where((text) => text.isNotEmpty).join('\n\n');
     }
-    _turnUsage = TurnUsage.merge(_turnUsage, _usage(raw['usage']));
-    _reportUsage(raw['usage']);
-    if (raw['stopReason'] == 'error') {
+    _turnUsage = TurnUsage.merge(_turnUsage, _usage(assistant['usage']));
+    _reportUsage(assistant['usage']);
+    if (assistant['stopReason'] == 'error') {
       _notice(
-        '${raw['errorMessage'] ?? 'Pi model request failed'}',
+        '${assistant['errorMessage'] ?? 'Pi model request failed'}',
         NoticeKind.error,
       );
     }
@@ -2072,6 +2066,8 @@ class PiKernel
   }
 
   void _closeTransport() {
+    if (_mcpSession.isNotEmpty) PiMcpServer.unregisterAsk(_mcpSession);
+    _usageMeter.close();
     _failTasks();
     final transport = _transport;
     final subscription = _subscription;

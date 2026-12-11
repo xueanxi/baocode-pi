@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:bao_remote/client.dart';
+import 'package:flutter/foundation.dart';
 
 import '../kernel/claude_code/claude_sdk_tools.dart';
 import '../kernel/pi/pi_mcp_server.dart';
@@ -35,29 +36,27 @@ Future<PiTransport> startPi(PiLaunch launch) async {
   try {
     if (host == null) {
       final process = await startPiProcess(
-        launch.copyWith(
-          mcpUrl: mcp
-              .urlFor(launch.cwd, sessionId: launch.mcpSession)
-              .toString(),
-        ),
+        launch.copyWith(mcpUrl: piMcpUrl(mcp, launch).toString()),
       );
       _releaseMcpRoute(process, launch.mcpSession, route);
       return process;
     }
     final ssh = SshHosts.instance[host];
     final client = await ssh.ready;
-    forward = await client.forward(mcp.port);
+    forward = await forwardOrNull(() => client.forward(mcp!.port));
+    if (forward == null) {
+      PiMcpServer.unregisterAsk(launch.mcpSession, route);
+      return await _startWithoutMcp(host, launch);
+    }
     final activeForward = forward;
     final process = await RemotePiTransport.start(
       ssh,
       launch.copyWith(
-        mcpUrl: mcp
-            .urlFor(
-              RemoteLocation.pathOf(launch.cwd),
-              remotePort: activeForward.remotePort,
-              sessionId: launch.mcpSession,
-            )
-            .toString(),
+        mcpUrl: piMcpUrl(
+          mcp,
+          launch,
+          remotePort: activeForward.remotePort,
+        ).toString(),
       ),
     );
     _releaseMcpRoute(process, launch.mcpSession, route);
@@ -74,6 +73,28 @@ Future<PiTransport> _startWithoutMcp(String? host, PiLaunch launch) =>
     host == null
     ? startPiProcess(launch)
     : RemotePiTransport.start(SshHosts.instance[host], launch);
+
+/// The MCP URL keeps the project's full location, including `ssh://`, so
+/// tools resolve the same host and project as the conversation itself.
+@visibleForTesting
+Uri piMcpUrl(PiMcpServer mcp, PiLaunch launch, {int? remotePort}) => mcp.urlFor(
+  launch.cwd,
+  remotePort: remotePort,
+  sessionId: launch.mcpSession,
+);
+
+/// The reverse forward for BaoCode's optional MCP bridge, or null when the
+/// host refuses it. Pi itself must still start without the in-app tools.
+@visibleForTesting
+Future<RemoteForward?> forwardOrNull(
+  Future<RemoteForward> Function() forward,
+) async {
+  try {
+    return await forward();
+  } on Object {
+    return null;
+  }
+}
 
 void _releaseMcpRoute(PiTransport transport, String session, Object route) {
   unawaited(

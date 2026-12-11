@@ -100,7 +100,11 @@ await handlers.tool_call(commandEvent, context);
 await handlers.tool_call({ ...commandEvent, toolCallId: "5" }, context);
 const beforeAllowedBuild = confirmations;
 const allowedBuild = await handlers.tool_call({ ...commandEvent, toolCallId: "9", input: { command: "npm run build" } }, context);
-const input = handlers.input({ text: "/review", source: "interactive" });
+const notifications = [];
+const input = handlers.input(
+  { text: "/review", source: "interactive" },
+  { ui: { notify: (message, type) => notifications.push({ message, type }) } },
+);
 const startEvent = {
   systemPrompt: '<available_skills><skill><name>review</name><description>off</description></skill><skill><name>keep</name><description>on</description></skill></available_skills>',
 };
@@ -122,7 +126,7 @@ await commands.baocode_rewind.handler('missing', {
   sessionManager: { getEntry: () => undefined },
   navigateTree: async (id) => { navigated.push(id); },
 });
-console.log(JSON.stringify({ denied, write, read, outside, confirmations, input, prompt, navigated, newFile, outsideNewFile, allowedBuild, buildConfirmations: confirmations - beforeAllowedBuild }));
+console.log(JSON.stringify({ denied, write, read, outside, confirmations, input, notifications, prompt, navigated, newFile, outsideNewFile, allowedBuild, buildConfirmations: confirmations - beforeAllowedBuild }));
 ''');
     final result = await Process.run('node', [
       '--experimental-strip-types',
@@ -147,6 +151,12 @@ console.log(JSON.stringify({ denied, write, read, outside, confirmations, input,
     );
     expect(decoded['confirmations'], 3);
     expect('${decoded['input']}', contains('handled'));
+    expect(decoded['notifications'], [
+      {
+        'message': 'Skill /review is switched off in BaoCode.',
+        'type': 'warning',
+      },
+    ]);
     expect('${decoded['prompt']}', isNot(contains('<name>review</name>')));
     expect('${decoded['prompt']}', contains('<name>keep</name>'));
     expect(decoded['navigated'], ['u1']);

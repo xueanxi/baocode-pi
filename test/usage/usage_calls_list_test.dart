@@ -151,6 +151,34 @@ void main() {
     expect(find.textContaining('499'), findsNothing);
   });
 
+  testWidgets('a Pi call shows its reported cost without a price entry', (
+    tester,
+  ) async {
+    final now = DateTime(2026, 11, 1, 16);
+    final ledger = UsageLedger(MemoryUsageStorage(), clock: () => now);
+    addTearDown(ledger.dispose);
+    final call = UsageCall(
+      at: now,
+      duration: const Duration(seconds: 1),
+      status: 200,
+      provider: 'openai',
+      providerName: 'Pi · openai',
+      model: 'gpt-5',
+      session: 's1',
+      input: 100,
+      output: 50,
+      reportedCostUsd: 0.0123,
+    );
+    await tester.pumpWidget(_app([call], ledger));
+    expect(find.text(r'$0.012'), findsOneWidget);
+    expect(find.textContaining('Pi · openai'), findsOneWidget);
+
+    await tester.tap(find.byType(UsageClassTag).last);
+    await tester.pump();
+    expect(find.byType(UsageCallDetail), findsOneWidget);
+    expect(find.text(r'$0.012'), findsNWidgets(2));
+  });
+
   testWidgets('same-millisecond calls have distinct keys and open state', (
     tester,
   ) async {

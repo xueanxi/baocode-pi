@@ -383,7 +383,9 @@ abstract final class UsageTools {
       'durationMs': call.duration.inMilliseconds,
       if (call.speed case final speed?)
         'outputTokensPerSecond': double.parse(speed.toStringAsFixed(1)),
-      if (price != null) ...{
+      if (call.reportedCostUsd case final reported?)
+        'cost': {'USD': double.parse(reported.toStringAsFixed(6))}
+      else if (price != null) ...{
         'cost': {
           price.currency: double.parse(price.cost(call).toStringAsFixed(6)),
         },

@@ -37,6 +37,24 @@ void main() {
       messages.where((message) => message['type'] == 'extension_error'),
       isEmpty,
     );
+    transport.write({
+      'id': 'smoke-rename',
+      'type': 'set_session_name',
+      'name': 'BaoCode smoke',
+    });
+    final renamed = await transport.messages
+        .firstWhere((message) => message['id'] == 'smoke-rename')
+        .timeout(const Duration(seconds: 30));
+    expect(renamed['success'], isTrue, reason: '$renamed');
+    transport.write({'id': 'smoke-state-named', 'type': 'get_state'});
+    final named = await transport.messages
+        .firstWhere((message) => message['id'] == 'smoke-state-named')
+        .timeout(const Duration(seconds: 30));
+    expect(
+      ((named['data'] as Map?)?['sessionName']),
+      'BaoCode smoke',
+      reason: '$named',
+    );
   }, timeout: const Timeout(Duration(seconds: 60)));
 }
 

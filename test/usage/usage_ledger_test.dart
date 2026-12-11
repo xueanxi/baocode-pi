@@ -24,6 +24,7 @@ UsageCall _call(
   int status = 200,
   Map<String, int> results = const {},
   String? prompt,
+  double? reportedCostUsd,
 }) => UsageCall(
   at: at,
   duration: const Duration(seconds: 2),
@@ -42,6 +43,7 @@ UsageCall _call(
   toolResults: results,
   toolCalls: results.map((key, _) => MapEntry(key, 1)),
   promptId: prompt,
+  reportedCostUsd: reportedCostUsd,
   context: const UsageContext(system: 10, toolResult: 50),
 );
 
@@ -52,9 +54,14 @@ void main() {
       agent: 'a1',
       kind: UsageClass.subagent,
       results: {'Read': 300},
+      reportedCostUsd: 0.0123,
     );
     final back = UsageCall.decode(call.encode())!;
     expect(back.toJson(), call.toJson());
+    expect(back.reportedCostUsd, 0.0123);
+    expect(back.brief.reportedCostUsd, 0.0123);
+    expect(back.labeled(sessionTitle: 'T').reportedCostUsd, 0.0123);
+    expect(back.withQuota(const {'five_hour': 0.5}).reportedCostUsd, 0.0123);
     expect(back.brief.context, isNull);
     expect(back.brief.toolResults, isEmpty);
     expect(UsageCall.decode('{"t":1'), isNull);

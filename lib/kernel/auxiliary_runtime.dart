@@ -1,6 +1,7 @@
 import '../chat/chat_models.dart' show ImageAttachment;
 import 'claude_code/claude_haiku.dart';
 import 'current_kernel.dart';
+import 'extension_switches.dart';
 import 'pi/pi_auxiliary.dart';
 
 /// Asks the kernel selected for new conversations to do a small app-level
@@ -44,9 +45,11 @@ Future<String> askAuxiliary(
     piPrompt,
     cancel: cancel,
     model: _piModel(model),
+    session: session,
     cwd: cwd ?? tools?.directory ?? location ?? '.',
     images: images,
     transportFactory: piTransport,
+    switches: ExtensionSwitches.current(),
     allowModelFallback: true,
     readablePaths: [?tools?.directory, ...?tools?.readable],
   );

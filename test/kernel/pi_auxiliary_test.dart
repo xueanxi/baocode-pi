@@ -7,6 +7,8 @@ import 'package:baocode/kernel/claude_code/claude_haiku.dart';
 import 'package:baocode/kernel/pi/mock_pi_transport.dart';
 import 'package:baocode/kernel/pi/pi_auxiliary.dart';
 import 'package:baocode/kernel/pi/pi_transport.dart';
+import 'package:baocode/usage/usage_ledger.dart';
+import 'package:baocode/usage/usage_record.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -65,6 +67,57 @@ void main() {
       ).copyWith(persistSession: true).sessionArguments,
       isEmpty,
     );
+  });
+
+  test(
+    'keeps a Pi auxiliary call under its conversation as auxiliary',
+    () async {
+      final previous = UsageLedger.current;
+      final ledger = UsageLedger.current = UsageLedger(MemoryUsageStorage());
+      addTearDown(() {
+        ledger.dispose();
+        UsageLedger.current = previous;
+      });
+
+      await askPi(
+        'Answer briefly.',
+        'Say hello.',
+        session: 'conversation-1',
+        transportFactory: (_) async => MockPiTransport(),
+      );
+
+      ledger.flush();
+      final calls = await ledger.ofSession('conversation-1');
+      expect(calls, hasLength(1));
+      final call = calls.single;
+      expect(call.requestClass, UsageClass.auxiliary);
+      expect(call.session, 'conversation-1');
+      expect(call.input, 12);
+      expect(call.output, greaterThan(0));
+      expect(call.reportedCostUsd, isNull);
+    },
+  );
+
+  test('fallback usage is attributed to Pi current model', () async {
+    final previous = UsageLedger.current;
+    final ledger = UsageLedger.current = UsageLedger(MemoryUsageStorage());
+    addTearDown(() {
+      ledger.dispose();
+      UsageLedger.current = previous;
+    });
+
+    await askPi(
+      'Answer briefly.',
+      'Say hello.',
+      model: 'bao/upstream-only',
+      allowModelFallback: true,
+      session: 'conversation-1',
+      transportFactory: (_) async => MockPiTransport(),
+    );
+
+    ledger.flush();
+    final call = (await ledger.ofSession('conversation-1')).single;
+    expect((call.provider, call.model), ('mock', 'pi-default'));
   });
 
   test('fails closed when the Pi extension cannot load', () async {

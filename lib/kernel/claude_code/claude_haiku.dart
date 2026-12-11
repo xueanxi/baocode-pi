@@ -258,6 +258,7 @@ Future<ClaudeTimedAnswer> timeClaudeAnswer(
   String prompt, {
   required String model,
   Future<void>? cancel,
+  bool forceBuiltin = false,
 }) async {
   final custom = ModelProviders.current.resolve(model);
   if (custom == null) throw ClaudeHaikuException('No model $model.');
@@ -282,6 +283,7 @@ Future<ClaudeTimedAnswer> timeClaudeAnswer(
     cancel: cancel,
     model: info.id,
     env: env,
+    forceBuiltin: forceBuiltin,
   );
 }
 

@@ -100,6 +100,7 @@ Future<ClaudeTimedAnswer> timeClaudeAnswer(
   Future<void>? cancel,
   String? model,
   Map<String, String>? env,
+  bool forceBuiltin = false,
 }) async {
   final timer = ClaudeAnswerTimer();
   final clock = Stopwatch();
@@ -110,6 +111,7 @@ Future<ClaudeTimedAnswer> timeClaudeAnswer(
     model: model,
     env: env,
     stream: true,
+    forceBuiltin: forceBuiltin,
     onStart: clock.start,
     onLine: (line) => timer.add(line, clock.elapsed),
   );
@@ -343,8 +345,10 @@ Future<(String, int)> _run(
   bool message = false,
   ClaudeHaikuTools? tools,
   void Function()? onStart,
+  bool forceBuiltin = false,
 }) async {
-  if (ClaudeCore.current() == ClaudeCore.builtin ||
+  if (forceBuiltin ||
+      ClaudeCore.current() == ClaudeCore.builtin ||
       claudeHaikuBuiltinOnly(env, model)) {
     return _runBuiltin(
       system,

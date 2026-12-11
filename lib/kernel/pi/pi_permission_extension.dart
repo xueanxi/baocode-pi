@@ -522,11 +522,14 @@ String piExtensionSource({
       )
       .replaceFirst(
         '  // BAOCODE_SWITCH_INPUT',
-        '''  pi.on("input", (event) => {
+        '''  pi.on("input", (event, ctx) => {
     const command = event.text.trim().split(/\\s+/, 1)[0];
     if ([...BAOCODE_DISABLED_SKILLS].some((name) =>
       command === "/" + name || command === "/skill:" + name,
-    )) return { action: "handled" };
+    )) {
+      ctx.ui.notify("Skill " + command + " is switched off in BaoCode.", "warning");
+      return { action: "handled" };
+    }
   });
 ''',
       )

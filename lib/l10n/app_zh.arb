@@ -3949,6 +3949,7 @@
   "ustatPriceRuleTime": "时段 ×{factor}",
   "ustatPriceRuleFees": "费用 {amount}",
   "ustatFees": "按次费用",
+  "ustatReportedCost": "Agent 上报",
   "ustatPricedBy": "计价依据",
   "ustatUpstreamRates": "上游倍率",
   "ustatUpstreamRatesDetail": "这些上游里没有单独设价的模型，按别处同名模型的价格乘以倍率计算。",

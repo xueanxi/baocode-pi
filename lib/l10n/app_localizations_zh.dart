@@ -13853,6 +13853,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get ustatFees => '按次费用';
 
   @override
+  String get ustatReportedCost => 'Agent 上报';
+
+  @override
   String get ustatPricedBy => '计价依据';
 
   @override

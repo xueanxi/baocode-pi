@@ -3,6 +3,8 @@ import 'dart:convert';
 
 import 'package:bao_remote/client.dart';
 import 'package:baocode/kernel/pi/pi_auxiliary.dart';
+import 'package:baocode/kernel/pi/pi_mcp_server.dart';
+import 'package:baocode/kernel/pi/pi_transport.dart';
 import 'package:baocode/remote/remote_pi.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -44,6 +46,26 @@ class _Process implements RemoteProcess {
 }
 
 void main() {
+  test('remote Pi MCP URLs keep the ssh project location', () {
+    const launch = PiLaunch(cwd: 'ssh://host/project', mcpSession: 'launch-a');
+    final url = piMcpUrl(PiMcpServer.current, launch, remotePort: 1234);
+    expect(url.queryParameters['cwd'], 'ssh://host/project');
+    expect(url.queryParameters['session'], 'launch-a');
+    expect(url.port, 1234);
+  });
+
+  test(
+    'a refused reverse forward only drops the optional MCP bridge',
+    () async {
+      expect(
+        await forwardOrNull(
+          () async => throw StateError('forwarding disabled'),
+        ),
+        isNull,
+      );
+    },
+  );
+
   test('one-shot auxiliary requests work over the remote Pi transport', () async {
     final process = _Process();
     process.onWrite = (bytes) {

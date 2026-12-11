@@ -387,11 +387,8 @@ class _CallRow extends StatelessWidget {
           color: AppColors.textFaint,
         );
 
-  /// What it cost, at its model's price; null unpriced.
-  String? get _cost => switch (UsagePrices.current.priceOf(call)) {
-    final price? => UsagePrices.money(price.cost(call), price.currency),
-    null => null,
-  };
+  /// What it cost, as its agent reported it or at its model's price.
+  String? get _cost => UsagePrices.current.costText(call);
 
   Widget _tag(BuildContext context) => UsageClassTag(
     call.requestClass,
@@ -794,13 +791,7 @@ class UsageCallDetail extends StatelessWidget {
         l10n.ustatFieldSpeed,
         call.speed == null ? null : '${call.speed!.toStringAsFixed(1)} tok/s',
       ),
-      (
-        l10n.ustatCost,
-        switch (UsagePrices.current.priceOf(call)) {
-          final price? => UsagePrices.money(price.cost(call), price.currency),
-          null => null,
-        },
-      ),
+      (l10n.ustatCost, UsagePrices.current.costText(call)),
       (l10n.ustatTokenInput, UsageFormat.count(call.input)),
       (l10n.ustatTokenCacheRead, UsageFormat.count(call.cacheRead)),
       (l10n.ustatTokenCacheWrite, UsageFormat.count(call.cacheWrite)),
@@ -993,13 +984,23 @@ class UsageCallBar extends StatelessWidget {
     final faint = UsageText.faint.copyWith(
       fontFeatures: const [FontFeature.tabularFigures()],
     );
-    final price = UsagePrices.current.priceOf(call);
+    final price = call.reportedCostUsd == null
+        ? UsagePrices.current.priceOf(call)
+        : null;
+    final reportedCost = call.reportedCostUsd == null
+        ? null
+        : UsagePrices.money(call.reportedCostUsd!, 'USD');
     return IdeHover(
       followMouse: true,
       content: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
+          if (reportedCost != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 2),
+              child: Text('${l10n.ustatCost}  $reportedCost', style: number),
+            ),
           if (price != null)
             Padding(
               padding: const EdgeInsets.only(bottom: 2),

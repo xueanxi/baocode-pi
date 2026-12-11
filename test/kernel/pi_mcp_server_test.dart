@@ -101,6 +101,41 @@ void main() {
     expect(asked?.title, request.title);
   });
 
+  test('maps a Pi launch id to the real conversation id for tools', () async {
+    const tool = ClaudeSdkTool(
+      name: 'pi_test_session',
+      description: 'Returns the conversation id',
+      inputSchema: {'type': 'object'},
+      run: _session,
+    );
+    ClaudeSdkTools.register(tool);
+    addTearDown(() => ClaudeSdkTools.unregister(tool.name));
+    final server = await PiMcpServer.current.start();
+    server.bindSession('launch-a', 'conversation-a');
+    addTearDown(() => server.unbindSession('launch-a'));
+    final client = HttpClient();
+    addTearDown(client.close);
+    final http = await client.postUrl(
+      server.urlFor(r'C:\work', sessionId: 'launch-a'),
+    );
+    http.headers.contentType = ContentType.json;
+    http.write(
+      jsonEncode({
+        'jsonrpc': '2.0',
+        'id': 1,
+        'method': 'tools/call',
+        'params': {'name': tool.name, 'arguments': <String, Object?>{}},
+      }),
+    );
+    final response = await http.close();
+    final decoded = jsonDecode(await response.transform(utf8.decoder).join());
+    final content = (decoded['result'] as Map)['content'] as List;
+    expect((content.single as Map)['text'], 'conversation-a');
+    expect(server.sessionOf('launch-a'), 'conversation-a');
+    server.unbindSession('launch-a');
+    expect(server.sessionOf('launch-a'), isNull);
+  });
+
   test('MCP listing and calls honor the bot tool gate', () async {
     const allowed = ClaudeSdkTool(
       name: 'pi_gate_allowed',
@@ -256,3 +291,6 @@ Future<Object> _approve(Map<String, Object?> input, ClaudeSdkCall call) async {
 
 Future<Object> _echo(Map<String, Object?> input, ClaudeSdkCall call) async =>
     '${input['text']}';
+
+Future<Object> _session(Map<String, Object?> input, ClaudeSdkCall call) async =>
+    '${call.sessionId}';

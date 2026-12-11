@@ -26,6 +26,7 @@ List<(double, Color)> costSegments(UsageTotals totals, String currency) {
     (parts.cacheWrite, UsagePalette.cacheWrite),
     (parts.output, UsagePalette.output),
     (parts.fees, UsagePalette.fees),
+    (parts.reported, UsagePalette.reported),
   ];
 }
 
@@ -49,10 +50,11 @@ List<UsageSeries> tokenSeries(BuildContext context) {
 }
 
 /// What a cost is of, as a legend names them: [tokenSeries], then the
-/// fees.
+/// fees and agent-reported cost.
 List<UsageSeries> costSeries(BuildContext context) => [
   ...tokenSeries(context),
   (label: context.l10n.ustatFees, color: UsagePalette.fees),
+  (label: context.l10n.ustatReportedCost, color: UsagePalette.reported),
 ];
 
 /// The numbers a view leads with: tokens, calls, the cache, time, speed
@@ -214,10 +216,10 @@ class _UsageTimeSectionState extends State<UsageTimeSection> {
     final Widget? legend;
     switch (metric) {
       case UsageMetric.cost:
-        // The fees in the legend only where there are any.
-        final fees =
-            (widget.summary.totals.cost.parts[currency]?.fees ?? 0) > 0;
-        final series = fees ? costSeries(context) : tokenSeries(context);
+        // Fees and agent-reported cost only where there are any.
+        final parts = widget.summary.totals.cost.parts[currency];
+        final extra = ((parts?.fees ?? 0) > 0 || (parts?.reported ?? 0) > 0);
+        final series = extra ? costSeries(context) : tokenSeries(context);
         legend = UsageLegend(series: series);
         chart = UsageColumnChart(
           height: widget.height,

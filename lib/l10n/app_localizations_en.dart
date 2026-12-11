@@ -14640,6 +14640,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get ustatFees => 'Fees';
 
   @override
+  String get ustatReportedCost => 'Reported';
+
+  @override
   String get ustatPricedBy => 'Priced by';
 
   @override

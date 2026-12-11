@@ -20,8 +20,22 @@ class PiMcpServer {
 
   static void unregisterAsk(String session, [Object? route]) {
     final current = _asks[session];
-    if (route == null || current?.route == route) _asks.remove(session);
+    if (route == null || current?.route == route) {
+      _asks.remove(session);
+      PiMcpServer.current.unbindSession(session);
+    }
   }
+
+  final Map<String, String> _sessions = {};
+
+  void bindSession(String launch, String conversation) {
+    if (launch.isEmpty || conversation.isEmpty) return;
+    _sessions[launch] = conversation;
+  }
+
+  String? sessionOf(String launch) => _sessions[launch];
+
+  void unbindSession(String launch) => _sessions.remove(launch);
 
   int get port => 0;
 

@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:baocode/models/model_provider.dart';
 import 'package:baocode/models/proxy/model_proxy.dart';
 import 'package:baocode/models/proxy/watched_socket.dart';
+import 'package:baocode/models/upstream.dart' show baoCodeUserAgent;
 import 'package:baocode/usage/usage_capture.dart';
 import 'package:baocode/usage/usage_ledger.dart';
 import 'package:baocode/usage/usage_record.dart';
@@ -267,6 +268,49 @@ void main() {
     expect(call.upstreamModel, isNull);
     expect(call.responseBytes, greaterThan(0));
   });
+
+  test(
+    'keeps Claude identity headers off non-Claude Anthropic gateways',
+    () async {
+      // A key of its own: [providers] is shared by every test here, and
+      // 'relay' must stay the Claude-speaking one they ask.
+      providers['magpie'] = ModelProvider(
+        id: 'magpie',
+        name: 'Magpie',
+        protocol: ProviderProtocol.anthropic,
+        baseUrl: upstream.base.replaceFirst('/v1', ''),
+        follows: 'magpie',
+        models: const [ProviderModel(id: 'claude-x')],
+      );
+      upstream.reply = () => (
+        200,
+        [
+          'event: message_start',
+          'data: {"type":"message_start","message":{"model":"claude-x","usage":{"input_tokens":1,"output_tokens":0}}}',
+          '',
+          'event: message_delta',
+          'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}',
+          '',
+          'event: message_stop',
+          'data: {"type":"message_stop"}',
+        ],
+      );
+      await _post(await url('magpie'), request(model: 'claude-x'), {
+        'x-api-key': 'tok',
+        'user-agent': 'claude-cli/2.0.1 (external, cli)',
+        'x-claude-code-agent-id': 'agent-7',
+        'x-claude-code-parent-agent-id': 'parent-1',
+        'x-claude-code-prompt-id': 'prompt-1',
+        'x-claude-code-session-id': session,
+      });
+      final seen = upstream.headers.single;
+      expect(seen['user-agent'], baoCodeUserAgent);
+      expect(seen.containsKey('x-claude-code-agent-id'), isFalse);
+      expect(seen.containsKey('x-claude-code-parent-agent-id'), isFalse);
+      expect(seen.containsKey('x-claude-code-prompt-id'), isFalse);
+      expect(seen.containsKey('x-claude-code-session-id'), isFalse);
+    },
+  );
 
   test('shows a call while it is under way; its first token the first of '
       'its answer itself, not an empty block, a signature or a ping', () async {

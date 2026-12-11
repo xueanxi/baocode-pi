@@ -19,10 +19,12 @@ import 'package:baocode/kernel/kernel_types.dart';
 import 'package:baocode/kernel/mock/mock_kernels.dart';
 import 'package:baocode/kernel/pi/pi_history.dart';
 import 'package:baocode/kernel/pi/pi_kernel.dart';
+import 'package:baocode/kernel/pi/pi_mcp_server.dart';
 import 'package:baocode/kernel/pi/pi_session_catalog_io.dart';
 import 'package:baocode/kernel/pi/pi_transport.dart';
 import 'package:baocode/kernel/queued_messages.dart';
 import 'package:baocode/usage/usage_ledger.dart';
+import 'package:baocode/usage/usage_query.dart';
 import 'package:baocode/workspace/preference_store.dart';
 import 'package:baocode/workspace/workspace.dart';
 import 'package:baocode/theme/app_theme.dart';
@@ -206,6 +208,14 @@ void main() {
     );
   });
 
+  test('binds the MCP launch id to Pi real session id', () async {
+    await ready();
+    expect(
+      PiMcpServer.current.sessionOf(launches.single.mcpSession),
+      kernel.sessionId,
+    );
+  });
+
   test('renders BaoCode MCP tools with their kind and summary', () async {
     final tool = ClaudeSdkTool(
       name: 'pi_render_probe',
@@ -228,6 +238,18 @@ void main() {
     expect(item, isA<ToolCallItem>());
     expect((item as ToolCallItem).kind, ToolKind.browser);
     expect(item.target, 'Example page');
+  });
+
+  test('disabled Pi skills are absent from the command list', () async {
+    final previous = ExtensionSwitches.current;
+    ExtensionSwitches.current = () =>
+        const ExtensionSwitches(disabledSkills: {'review'});
+    addTearDown(() => ExtensionSwitches.current = previous);
+    await ready();
+    expect(kernel.commands.map((command) => command.name), [
+      'compact',
+      'skill:pdf',
+    ]);
   });
 
   test('passes extension switches to the Pi process at launch', () async {
@@ -537,6 +559,24 @@ void main() {
         isNotNull,
       );
 
+      final previousLedger = UsageLedger.current;
+      final ledger = UsageLedger.current = UsageLedger(MemoryUsageStorage());
+      addTearDown(() {
+        ledger.dispose();
+        UsageLedger.current = previousLedger;
+      });
+      server.emit({
+        'type': 'message_start',
+        'message': {
+          'role': 'assistant',
+          'provider': 'mock',
+          'model': 'model',
+          'content': [],
+          'usage': {'input': 10, 'output': 0, 'totalTokens': 10},
+        },
+      });
+      expect(ledger.underway('session-1'), hasLength(1));
+
       server.emit({
         'type': 'message_update',
         'message': {'role': 'assistant', 'content': []},
@@ -611,6 +651,20 @@ void main() {
       final ended = events.whereType<TurnEnded>().single;
       expect(ended.usage?.inputTokens, 10);
       expect(ended.usage?.costUsd, 0.01);
+
+      ledger.flush();
+      final calls = await ledger.ofSession('session-1');
+      expect(calls, hasLength(1));
+      final call = calls.single;
+      expect((call.provider, call.model), ('mock', 'model'));
+      expect((call.input, call.output, call.total), (10, 5, 15));
+      expect(call.reportedCostUsd, 0.01);
+      expect(ledger.hasCalls('session-1'), isTrue);
+      expect(ledger.underway('session-1'), isEmpty);
+      final summary = UsageSummary.of(calls, const UsageFilter());
+      expect(summary.totals.total, 15);
+      expect(summary.totals.cost.byCurrency['USD'], closeTo(0.01, 1e-9));
+      expect(summary.totals.cost.unpriced, 0);
     },
   );
 
@@ -1463,7 +1517,7 @@ void main() {
     final rename = server.written.singleWhere(
       (message) => message['type'] == 'set_session_name',
     );
-    expect(rename['title'], 'A useful title');
+    expect(rename['name'], 'A useful title');
   });
 
   test('reports a failed process to the UI', () async {
@@ -1566,6 +1620,93 @@ void main() {
     expect(records.map((record) => record.id), ['m1', 'm2:0']);
     expect((records.first.item as UserMessageItem).text, 'Hello Pi');
     expect((records.last.item as AssistantTextItem).raw, 'Hello back');
+  });
+
+  test('Pi history restores BaoCode tool kinds and tool results', () {
+    const tool = ClaudeSdkTool(
+      name: 'pi_history_render',
+      description: 'History probe',
+      inputSchema: {'type': 'object'},
+      kind: ToolKind.read,
+      run: _unusedSdkTool,
+    );
+    ClaudeSdkTools.register(tool);
+    addTearDown(() => ClaudeSdkTools.unregister(tool.name));
+
+    final records = decodePiHistory([
+      jsonEncode({
+        'type': 'message',
+        'id': 'm1',
+        'message': {
+          'role': 'assistant',
+          'content': [
+            {
+              'type': 'toolCall',
+              'id': 'call-1',
+              'name': 'mcp__baocode__pi_history_render',
+              'arguments': {'path': 'a.dart'},
+            },
+          ],
+        },
+      }),
+      jsonEncode({
+        'type': 'message',
+        'id': 'm2',
+        'message': {
+          'role': 'toolResult',
+          'toolCallId': 'call-1',
+          'toolName': 'mcp__baocode__pi_history_render',
+          'isError': true,
+          'content': [
+            {'type': 'text', 'text': 'history output'},
+          ],
+        },
+      }),
+    ]);
+
+    final item = records.single.item as ToolCallItem;
+    expect(item.kind, ToolKind.read);
+    expect(item.tool, tool.name);
+    expect(item.status, ToolStatus.failed);
+    expect(item.output, 'history output');
+  });
+
+  test('Pi history restores edit diff cards from tool results', () {
+    final records = decodePiHistory([
+      jsonEncode({
+        'type': 'message',
+        'id': 'm1',
+        'message': {
+          'role': 'assistant',
+          'content': [
+            {
+              'type': 'toolCall',
+              'id': 'call-edit',
+              'name': 'edit',
+              'arguments': {'path': 'lib/a.dart'},
+            },
+          ],
+        },
+      }),
+      jsonEncode({
+        'type': 'message',
+        'id': 'm2',
+        'message': {
+          'role': 'toolResult',
+          'toolCallId': 'call-edit',
+          'toolName': 'edit',
+          'isError': false,
+          'content': [
+            {'type': 'text', 'text': 'edited'},
+          ],
+          'details': {
+            'patch': '--- lib/a.dart\n+++ lib/a.dart\n@@ -1,2 +1,2 @@\n keep\n-old\n+new\n',
+          },
+        },
+      }),
+    ]);
+    expect(records, hasLength(2));
+    expect(records.last.item, isA<CodeDiffItem>());
   });
 
   test('lists and deletes native Pi session files', () async {
@@ -1710,6 +1851,11 @@ class _FakePi implements PiTransport, PiTaskHost {
               'description': 'Read PDFs',
               'source': 'skill',
             },
+            {
+              'name': 'skill:review',
+              'description': 'Review changes',
+              'source': 'skill',
+            },
           ],
         });
       case 'get_entries':
@@ -1721,6 +1867,7 @@ class _FakePi implements PiTransport, PiTaskHost {
           'contextWindow': 100000,
         });
       case 'set_thinking_level':
+      case 'set_session_name':
       case 'abort':
         _respond(id, type, {});
       case 'prompt':
