@@ -72,6 +72,36 @@ void main() {
     ]);
   });
 
+  test('an auxiliary run asks Pi to keep no session', () {
+    const auxiliary = PiLaunch(
+      cwd: '/work/root',
+      persistSession: false,
+    );
+
+    expect(piLaunchArguments(auxiliary), ['--mode', 'rpc', '--no-session']);
+    // The shape an auxiliary run actually launches with: read-only, no tools.
+    expect(
+      piLaunchArguments(
+        auxiliary.copyWith(
+          permissionMode: PiPermissionMode.readOnly,
+          exposeMcp: false,
+        ),
+      ),
+      ['--mode', 'rpc', '--no-session'],
+    );
+    // A conversation keeps its session file, and a new one asks for none here.
+    expect(
+      piLaunchArguments(
+        const PiLaunch(cwd: '/work/root', sessionPath: '/sessions/a.jsonl'),
+      ),
+      ['--mode', 'rpc', '--session', '/sessions/a.jsonl'],
+    );
+    expect(piLaunchArguments(const PiLaunch(cwd: '/work/root')), [
+      '--mode',
+      'rpc',
+    ]);
+  });
+
   test('projects workspace enforcement into the permission extension', () {
     final source = piExtensionSource(
       additionalDirectories: ['/work/one'],

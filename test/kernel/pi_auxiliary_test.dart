@@ -32,6 +32,9 @@ void main() {
       expect(answer, contains('Pi is ready'));
       expect(launch?.exposeMcp, isFalse);
       expect(launch?.permissionMode, PiPermissionMode.readOnly);
+      // Not a conversation: nothing for the project's session list to find.
+      expect(launch?.persistSession, isFalse);
+      expect(launch?.sessionArguments, ['--no-session']);
       final commands = started!.written
           .map((message) => message['type'])
           .toList();
@@ -45,6 +48,24 @@ void main() {
       expect(prompt['message'], 'Answer briefly.\n\nSay hello.');
     },
   );
+
+  test('a continued conversation keeps its session, an auxiliary one not', () {
+    expect(
+      const PiLaunch(
+        cwd: r'C:\work',
+        sessionPath: r'C:\s\one.jsonl',
+      ).sessionArguments,
+      ['--session', r'C:\s\one.jsonl'],
+    );
+    expect(const PiLaunch(cwd: r'C:\work').sessionArguments, isEmpty);
+    expect(
+      const PiLaunch(
+        cwd: r'C:\work',
+        persistSession: false,
+      ).copyWith(persistSession: true).sessionArguments,
+      isEmpty,
+    );
+  });
 
   test('fails closed when the Pi extension cannot load', () async {
     final transport = MockPiTransport();

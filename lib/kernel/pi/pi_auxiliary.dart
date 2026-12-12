@@ -108,6 +108,10 @@ Future<_PiAnswer> _runPi(
       permissionMode: PiPermissionMode.readOnly,
       exposeMcp: false,
       readablePaths: readablePaths,
+      // One question and its answer, not a conversation: kept as Pi's
+      // native session, it would show up in the project's conversations
+      // (titled after this prompt) beside the one the user is in.
+      persistSession: false,
     ),
   );
   final requests = <int, Completer<Map<String, Object?>>>{};

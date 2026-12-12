@@ -47,12 +47,19 @@ class PiLaunch {
     this.allowedTools = const [],
     this.approvesAll = false,
     this.planMode = false,
+    this.persistSession = true,
   });
 
   final String cwd;
 
   /// Pi's native JSONL session file, when continuing a conversation.
   final String? sessionPath;
+
+  /// Whether Pi keeps this run as a native session file. An app auxiliary
+  /// job (a title, a commit message) is not a conversation: kept, it would
+  /// be listed, resumable and titled after its prompt. Pi's `--no-session`
+  /// keeps it in memory instead.
+  final bool persistSession;
 
   final PiPermissionMode permissionMode;
 
@@ -97,6 +104,13 @@ class PiLaunch {
 
   final Future<ApprovalDecision?> Function(ApprovalRequest request)? onMcpAsk;
 
+  /// Pi's CLI arguments for the session this launch opens: the one to
+  /// continue ([sessionPath]), or none kept at all ([persistSession] off).
+  List<String> get sessionArguments => [
+    if (sessionPath case final session?) ...['--session', session],
+    if (!persistSession) '--no-session',
+  ];
+
   PiLaunch copyWith({
     String? cwd,
     String? sessionPath,
@@ -115,6 +129,7 @@ class PiLaunch {
     List<String>? allowedTools,
     bool? approvesAll,
     bool? planMode,
+    bool? persistSession,
   }) => PiLaunch(
     cwd: cwd ?? this.cwd,
     sessionPath: sessionPath ?? this.sessionPath,
@@ -133,6 +148,7 @@ class PiLaunch {
     allowedTools: allowedTools ?? this.allowedTools,
     approvesAll: approvesAll ?? this.approvesAll,
     planMode: planMode ?? this.planMode,
+    persistSession: persistSession ?? this.persistSession,
   );
 }
 
@@ -194,7 +210,7 @@ List<String> piLaunchArguments(PiLaunch launch) {
   final args = <String>[
     '--mode',
     'rpc',
-    if (launch.sessionPath case final session?) ...['--session', session],
+    ...launch.sessionArguments,
   ];
   final prompt = [
     if (launch.additionalDirectories.isNotEmpty)
