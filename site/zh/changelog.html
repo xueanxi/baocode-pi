@@ -36,6 +36,29 @@
   <h1>更新日志</h1>
   <p class="subtitle">BaoCode 每个版本的变化。</p>
 
+  <section class="release" id="v2.2.0">
+    <h2 class="plain"><a href="#v2.2.0">2.2.0</a></h2>
+    <p>这一版把 Pi 内核的功能补齐到和 Claude Code 拉平，并把 Pi 的用量真正记了下来。</p>
+    <p>新功能</p>
+    <ul>
+    <li>Pi 的已发送消息可以就地编辑并重发，回退（Rewind）可以回到任意一条消息重新开始，对话也可以从某一轮分叉成新的分支。</li>
+    <li>Pi 的原生会话进入会话列表：可以列出、删除，项目换了路径会话也跟着走，不再凭空消失。</li>
+    <li>历史恢复更完整：工具调用显示成对应的卡片，带成功或失败状态、返回内容和改动前后的 diff。</li>
+    <li>Pi 可以在 BaoCode 里关掉不用的技能、MCP 服务器和工具，关掉的技能不再出现在输入框的 / 菜单里。</li>
+    <li>用量按请求记账：Pi 自报的成本、首 token 时延和请求分类都会保留，用量页同时显示自报成本与计算成本。</li>
+    <li>设置 → 模型中测试 provider 时，改走当前对话所用内核的运行时，不再一律用 Claude Code。</li>
+    </ul>
+    <p>改进</p>
+    <ul>
+    <li>侧边栏里带自定义图标的项目排在前面。</li>
+    <li>Claude Code 的识别请求头与 UA 不再发给不是 Claude 的上游，magpie 一类网关现在看到的是 BaoCode 自己。</li>
+    </ul>
+    <p>修复</p>
+    <ul>
+    <li>生成标题、提交信息这类一次性任务不再被存成 Pi 会话而混进项目会话列表。</li>
+    </ul>
+  </section>
+
   <section class="release" id="v2.1.0">
     <h2 class="plain"><a href="#v2.1.0">2.1.0</a></h2>
     <p>这是 xueanxi/baocode-pi 的第一个独立发布版本，基于 BaoCode 2.0.13。本版本主要深度适配 Pi 编程智能体运行时，同时保留 BaoCode 原有的 Antigravity 与 Claude Code 内核。</p>

@@ -36,6 +36,29 @@
   <h1>Changelog</h1>
   <p class="subtitle">What changed in each version of BaoCode.</p>
 
+  <section class="release" id="v2.2.0">
+    <h2 class="plain"><a href="#v2.2.0">2.2.0</a></h2>
+    <p>This release brings the Pi kernel up to par with Claude Code, and keeps Pi's usage on the record.</p>
+    <p>New</p>
+    <ul>
+    <li>Edit a message you already sent, in place, and send it again. Rewind back to any message and start over, or fork a conversation into a new branch from any turn.</li>
+    <li>Pi's own sessions now appear in the session list: list them, delete them, and they follow a project when its folder moves.</li>
+    <li>History comes back whole: tool calls show as their own cards, with success or failure, what they returned, and the diff they made.</li>
+    <li>Turn off skills, MCP servers and tools you do not use for Pi; a switched-off skill leaves the composer's / menu.</li>
+    <li>Usage is kept request by request: the cost Pi reports, time to first token and request class are all recorded, and the usage tab shows the reported cost beside the calculated one.</li>
+    <li>Testing a provider in Settings → Models now goes through the runtime of the kernel the conversation uses, instead of always Claude Code.</li>
+    </ul>
+    <p>Improved</p>
+    <ul>
+    <li>Projects with a custom icon come first in the sidebar.</li>
+    <li>Claude Code's identity headers and user agent no longer reach an upstream that is not Claude's: magpie and other gateways are now asked as BaoCode itself.</li>
+    </ul>
+    <p>Fixed</p>
+    <ul>
+    <li>One-shot jobs such as a conversation title or a commit message are no longer saved as Pi sessions and listed as conversations.</li>
+    </ul>
+  </section>
+
   <section class="release" id="v2.1.0">
     <h2 class="plain"><a href="#v2.1.0">2.1.0</a></h2>
     <p>This is the first standalone release of xueanxi/baocode-pi, based on BaoCode 2.0.13. The main focus is deep integration with the Pi coding-agent runtime while retaining BaoCode's existing Antigravity and Claude Code kernels.</p>
